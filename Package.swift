@@ -1,0 +1,14 @@
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "DisplayToggle",
+    platforms: [.macOS(.v13)],
+    targets: [
+        .executableTarget(
+            name: "DisplayToggle",
+            path: "Sources/DisplayToggle",
+            linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("ServiceManagement")]
+        ),
+    ]
+)
