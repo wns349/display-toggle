@@ -2,9 +2,28 @@ import AppKit
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var signalSources: [DispatchSourceSignal] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        _ = DisplayManager.shared
+        // A display left off by a crash or force-quit of an earlier run comes back now.
+        DisplayManager.shared.enableAll()
         HotKeyCenter.shared.start()
+        installSignalHandlers()
+    }
+
+    /// `kill`, Ctrl-C and terminal hangups would skip applicationWillTerminate,
+    /// so restore displays on those signals too, then exit.
+    private func installSignalHandlers() {
+        for sig in [SIGTERM, SIGINT, SIGHUP] {
+            signal(sig, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler {
+                DisplayManager.shared.enableAll()
+                exit(0)
+            }
+            source.resume()
+            signalSources.append(source)
+        }
     }
 
     /// Opening the app again (Finder, Launchpad, Spotlight) shows Settings.
