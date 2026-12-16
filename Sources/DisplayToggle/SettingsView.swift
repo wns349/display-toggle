@@ -4,7 +4,7 @@ import ServiceManagement
 import SwiftUI
 
 /// Click the field, then press a key combination. The field shows modifiers as they are held.
-/// Esc or a click elsewhere cancels; Delete clears. A combo that is taken is not saved; the row shows why.
+/// Esc or a click elsewhere cancels; Delete (while recording) or the ⓧ in the field clears. A combo that is taken is not saved; the row shows why.
 struct ShortcutRecorder: View {
     let action: HotKeyAction
     @ObservedObject var session: RecorderSession
@@ -21,11 +21,12 @@ struct ShortcutRecorder: View {
         ShortcutFieldView(text: fieldText,
                           recording: session.recording,
                           placeholder: session.recording || current == nil,
+                          showsClear: !session.recording && current != nil,
+                          tip: current == nil
+                              ? "Click, then press a key combination"
+                              : "Click, then press a new combination. Esc cancels.",
                           session: session)
             .frame(width: 110, height: 22)
-            .help(current == nil
-                  ? "Click, then press a key combination"
-                  : "Click, then press a new combination. Delete clears it; Esc cancels.")
     }
 }
 
@@ -42,6 +43,13 @@ final class RecorderSession: ObservableObject {
     private let center = HotKeyCenter.shared
 
     func toggle() { recording ? cancel() : start() }
+
+    /// Removes the shortcut without starting a recording.
+    func clear() {
+        cancel()
+        message = nil
+        center.set(nil, for: action)
+    }
 
     func start() {
         guard !recording, let field, let window = field.window else { return }
@@ -112,11 +120,14 @@ struct ShortcutFieldView: NSViewRepresentable {
     let text: String
     let recording: Bool
     let placeholder: Bool
+    let showsClear: Bool
+    let tip: String
     let session: RecorderSession
 
     func makeNSView(context: Context) -> ShortcutField {
         let v = ShortcutField()
         v.onClick = { [weak session] in session?.toggle() }
+        v.onClear = { [weak session] in session?.clear() }
         session.field = v
         return v
     }
@@ -125,6 +136,8 @@ struct ShortcutFieldView: NSViewRepresentable {
         v.text = text
         v.recording = recording
         v.placeholder = placeholder
+        v.showsClear = showsClear
+        v.tip = tip
         session.field = v
     }
 }
@@ -133,7 +146,25 @@ final class ShortcutField: NSView {
     var text = "" { didSet { if text != oldValue { needsDisplay = true; setAccessibilityValue(text) } } }
     var recording = false { didSet { if recording != oldValue { needsDisplay = true } } }
     var placeholder = false { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    var showsClear = false {
+        didSet {
+            guard showsClear != oldValue else { return }
+            needsDisplay = true
+            updateToolTips()
+            setAccessibilityCustomActions(showsClear
+                ? [NSAccessibilityCustomAction(name: "Clear shortcut") { [weak self] in self?.onClear?(); return true }]
+                : nil)
+        }
+    }
+    var tip = "" { didSet { if tip != oldValue { updateToolTips() } } }
     var onClick: (() -> Void)?
+    var onClear: (() -> Void)?
+
+    /// The ⓧ at the right edge, inside the field. The field keeps its width whether or not it shows.
+    private static let clearWidth: CGFloat = 20
+    private var clearRect: NSRect {
+        NSRect(x: bounds.maxX - Self.clearWidth, y: bounds.minY, width: Self.clearWidth, height: bounds.height)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -144,8 +175,29 @@ final class ShortcutField: NSView {
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        if showsClear && clearRect.contains(convert(event.locationInWindow, from: nil)) {
+            onClear?()
+        } else {
+            onClick?()
+        }
+    }
     override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateToolTips()
+    }
+
+    private func updateToolTips() {
+        removeAllToolTips()
+        if showsClear {
+            addToolTip(clearRect, owner: self, userData: nil)
+            addToolTip(NSRect(x: 0, y: 0, width: bounds.width - Self.clearWidth, height: bounds.height), owner: self, userData: nil)
+        } else {
+            addToolTip(bounds, owner: self, userData: nil)
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let inset: CGFloat = recording ? 1.5 : 0.5
@@ -162,7 +214,23 @@ final class ShortcutField: NSView {
                 ? NSColor.secondaryLabelColor : NSColor.labelColor,
         ]
         let size = text.size(withAttributes: attrs)
-        text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+        let textWidth = showsClear ? bounds.width - Self.clearWidth + 4 : bounds.width
+        text.draw(at: NSPoint(x: (textWidth - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+
+        if showsClear,
+           let symbol = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Clear shortcut")?
+               .withSymbolConfiguration(.init(pointSize: 11, weight: .regular)
+                   .applying(.init(paletteColors: [.secondaryLabelColor]))) {
+            let s = symbol.size
+            let r = clearRect
+            symbol.draw(in: NSRect(x: r.midX - s.width / 2 - 2, y: r.midY - s.height / 2, width: s.width, height: s.height))
+        }
+    }
+}
+
+extension ShortcutField: NSViewToolTipOwner {
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        showsClear && clearRect.contains(point) ? "Clear shortcut" : tip
     }
 }
 
