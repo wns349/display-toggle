@@ -3,19 +3,16 @@ import Carbon.HIToolbox
 
 /// What a shortcut does.
 enum HotKeyAction: Hashable {
-    case enableAll
     case toggle(displayKey: String)
 
     var id: String {
         switch self {
-        case .enableAll: return "enableAll"
         case .toggle(let key): return "toggle:\(key)"
         }
     }
 
     init?(id: String) {
-        if id == "enableAll" { self = .enableAll }
-        else if id.hasPrefix("toggle:") { self = .toggle(displayKey: String(id.dropFirst(7))) }
+        if id.hasPrefix("toggle:") { self = .toggle(displayKey: String(id.dropFirst(7))) }
         else { return nil }
     }
 }
@@ -25,7 +22,7 @@ final class HotKeyCenter: ObservableObject {
     static let shared = HotKeyCenter()
 
     @Published private(set) var shortcuts: [String: Shortcut] = [:]
-    /// Displays ever seen (stable key -> name), so shortcuts can be set for unplugged ones too.
+    /// Displays ever seen, built-in included (stable key -> name), so shortcuts can be set for unplugged ones too.
     @Published private(set) var knownDisplays: [String: String] = [:]
     /// Actions whose shortcut could not be registered (another app took it first).
     @Published private(set) var failedActions: Set<String> = []
@@ -40,7 +37,9 @@ final class HotKeyCenter: ObservableObject {
     private init() {
         if let data = UserDefaults.standard.data(forKey: storageKey),
            let saved = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
-            shortcuts = saved
+            // Drop actions that no longer exist (such as the old "enable all displays" shortcut).
+            shortcuts = saved.filter { HotKeyAction(id: $0.key) != nil }
+            if shortcuts.count != saved.count { save() }
         }
         knownDisplays = UserDefaults.standard.dictionary(forKey: knownKey) as? [String: String] ?? [:]
     }
@@ -55,7 +54,6 @@ final class HotKeyCenter: ObservableObject {
     /// Display name of an action, as the Settings window shows it.
     func name(forActionID id: String) -> String {
         switch HotKeyAction(id: id) {
-        case .enableAll: return "Enable all displays"
         case .toggle(let key): return "Toggle \(knownDisplays[key] ?? key)"
         case nil: return id
         }
@@ -76,10 +74,14 @@ final class HotKeyCenter: ObservableObject {
 
     func set(_ shortcut: Shortcut?, for action: HotKeyAction) {
         shortcuts[action.id] = shortcut
+        save()
+        registerAll()
+    }
+
+    private func save() {
         if let data = try? JSONEncoder().encode(shortcuts) {
             UserDefaults.standard.set(data, forKey: storageKey)
         }
-        registerAll()
     }
 
     /// Pause hotkeys while the recorder is listening, so pressing one records it instead of firing it.
@@ -90,8 +92,8 @@ final class HotKeyCenter: ObservableObject {
 
     func knownDisplaysChanged(_ displays: [Display]) {
         var changed = false
-        for d in displays where !d.isBuiltin && knownDisplays[d.key] != d.name {
-            knownDisplays[d.key] = d.name
+        for d in displays where knownDisplays[d.key] != d.displayName {
+            knownDisplays[d.key] = d.displayName
             changed = true
         }
         if changed { UserDefaults.standard.set(knownDisplays, forKey: knownKey) }
@@ -150,7 +152,6 @@ final class HotKeyCenter: ObservableObject {
         guard let (_, actionID) = registered[id], let action = HotKeyAction(id: actionID) else { return }
         DispatchQueue.main.async {
             switch action {
-            case .enableAll: DisplayManager.shared.enableAll()
             case .toggle(let key): DisplayManager.shared.toggle(key: key)
             }
         }

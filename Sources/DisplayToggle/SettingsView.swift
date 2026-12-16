@@ -4,50 +4,28 @@ import ServiceManagement
 import SwiftUI
 
 /// Click the field, then press a key combination. The field shows modifiers as they are held.
-/// Esc or a click elsewhere cancels; Delete clears. A combo that is taken shows why, in red, and is not saved.
+/// Esc or a click elsewhere cancels; Delete clears. A combo that is taken is not saved; the row shows why.
 struct ShortcutRecorder: View {
     let action: HotKeyAction
+    @ObservedObject var session: RecorderSession
     @ObservedObject private var center = HotKeyCenter.shared
-    @StateObject private var session = RecorderSession()
 
     private var current: Shortcut? { center.shortcut(for: action) }
 
     private var fieldText: String {
-        guard session.recording else { return current?.displayString ?? "Record Shortcut" }
+        guard session.recording else { return current?.displayString ?? "Add shortcut" }
         return session.heldModifiers == 0 ? "Type shortcut" : Shortcut.symbols(for: session.heldModifiers) + "…"
     }
 
-    private var note: (String, Color)? {
-        if let m = session.message { return (m, .red) }
-        if !session.recording && center.failedActions.contains(action.id) {
-            return ("Not active: already used by another app", .red)
-        }
-        return nil
-    }
-
     var body: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            HStack(spacing: 4) {
-                ShortcutFieldView(text: fieldText,
-                                  recording: session.recording,
-                                  placeholder: session.recording || current == nil,
-                                  session: session)
-                    .frame(width: 140, height: 22)
-                Button {
-                    session.cancel()
-                    center.set(nil, for: action)
-                } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.borderless)
-                    .help("Clear shortcut")
-                    .opacity(current != nil && !session.recording ? 1 : 0)
-                    .disabled(current == nil || session.recording)
-            }
-            if let (text, color) = note {
-                Text(text).font(.caption).foregroundStyle(color)
-            }
-        }
-        .onAppear { session.action = action }
-        .onDisappear { session.cancel() }
+        ShortcutFieldView(text: fieldText,
+                          recording: session.recording,
+                          placeholder: session.recording || current == nil,
+                          session: session)
+            .frame(width: 110, height: 22)
+            .help(current == nil
+                  ? "Click, then press a key combination"
+                  : "Click, then press a new combination. Delete clears it; Esc cancels.")
     }
 }
 
@@ -57,7 +35,7 @@ final class RecorderSession: ObservableObject {
     @Published private(set) var heldModifiers: UInt32 = 0
     @Published private(set) var message: String?
 
-    var action: HotKeyAction = .enableAll
+    var action: HotKeyAction = .toggle(displayKey: "")
     weak var field: NSView?
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
@@ -179,12 +157,76 @@ final class ShortcutField: NSView {
         path.stroke()
 
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular)),
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .small)),
             .foregroundColor: placeholder && !(recording && text != "Type shortcut")
                 ? NSColor.secondaryLabelColor : NSColor.labelColor,
         ]
         let size = text.size(withAttributes: attrs)
         text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
+    }
+}
+
+/// One display in Settings: name and state, its shortcut, and its switch, on one line.
+/// Unplugged displays that have been seen before stay listed, so their shortcut can be kept or forgotten.
+struct DisplaySettingsRow: View {
+    let key: String
+    let name: String
+    let display: Display?
+    @ObservedObject private var manager = DisplayManager.shared
+    @ObservedObject private var center = HotKeyCenter.shared
+    @StateObject private var session = RecorderSession()
+
+    private var action: HotKeyAction { .toggle(displayKey: key) }
+    private var locked: Bool { display.map { $0.isActive && !manager.canDisable($0) } ?? false }
+
+    private var status: String {
+        guard let display else { return "Not connected" }
+        return display.isActive ? "On · \(display.resolution)" : "Off"
+    }
+
+    private var note: String? {
+        if let m = session.message { return m }
+        if !session.recording && center.failedActions.contains(action.id) {
+            return "Shortcut not active: already used by another app"
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 3) {
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                        if display == nil {
+                            Button { center.forget(displayKey: key) } label: {
+                                Image(systemName: "xmark.circle.fill").font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Forget this display and its shortcut")
+                        }
+                    }
+                }
+                Spacer(minLength: 8)
+                ShortcutRecorder(action: action, session: session)
+                Toggle("", isOn: Binding(get: { display?.isActive ?? false },
+                                         set: { on in if let display { manager.setEnabled(display.id, on) } }))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .disabled(display == nil || !manager.isSupported || locked)
+                    .help(display == nil ? "Not connected"
+                          : locked ? "Can't turn off your only display"
+                          : (display!.isActive ? "Turn off" : "Turn on"))
+            }
+            if let note {
+                Text(note).font(.caption).foregroundStyle(.red)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .onAppear { session.action = action }
+        .onDisappear { session.cancel() }
     }
 }
 
@@ -194,47 +236,25 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
-    private var externalKeys: [String] {
-        center.knownDisplays.keys.sorted { (center.knownDisplays[$0] ?? "") < (center.knownDisplays[$1] ?? "") }
+    /// Known displays that are not connected now, by name.
+    private var unpluggedKeys: [String] {
+        let connected = Set(manager.displays.map(\.key))
+        return center.knownDisplays.keys
+            .filter { !connected.contains($0) }
+            .sorted { (center.knownDisplays[$0] ?? "") < (center.knownDisplays[$1] ?? "") }
     }
 
     var body: some View {
         Form {
             Section("Displays") {
                 ForEach(manager.displays) { d in
-                    Toggle(isOn: Binding(get: { d.isActive }, set: { manager.setEnabled(d.id, $0) })) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(d.displayName)
-                            Text(d.isActive ? "On · \(d.resolution)" : "Off")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .disabled(!manager.isSupported || (d.isActive && !manager.canDisable(d)))
+                    DisplaySettingsRow(key: d.key, name: d.displayName, display: d)
+                }
+                ForEach(unpluggedKeys, id: \.self) { key in
+                    DisplaySettingsRow(key: key, name: center.knownDisplays[key] ?? key, display: nil)
                 }
                 if let err = manager.lastError {
                     Text(err).font(.caption).foregroundStyle(.red)
-                }
-            }
-            Section("Shortcuts") {
-                LabeledContent("Enable all displays") { ShortcutRecorder(action: .enableAll) }
-                ForEach(externalKeys, id: \.self) { key in
-                    LabeledContent {
-                        HStack {
-                            if !manager.displays.contains(where: { $0.key == key }) {
-                                Button("Forget") { center.forget(displayKey: key) }
-                                    .buttonStyle(.borderless)
-                                    .help("Not connected now. Remove it from this list.")
-                            }
-                            ShortcutRecorder(action: .toggle(displayKey: key))
-                        }
-                    } label: {
-                        Text("Toggle \(center.knownDisplays[key] ?? key)")
-                    }
-                }
-                if externalKeys.isEmpty {
-                    Text("Connect an external display to set a shortcut for it.")
-                        .foregroundStyle(.secondary)
                 }
             }
             Section {
