@@ -39,6 +39,9 @@ final class DisplayManager: ObservableObject {
     private let configureEnabled: ConfigureEnabledFn?
     private let namesKey = "displayNames"
     private var refreshPending = false
+    /// Displays just turned off that macOS may still list as active for a moment.
+    /// Counted as off, so two quick shortcuts can't turn off both of the last two displays.
+    private var turningOff: [CGDirectDisplayID: Date] = [:]
 
     var isSupported: Bool { configureEnabled != nil }
 
@@ -122,6 +125,10 @@ final class DisplayManager: ObservableObject {
         UserDefaults.standard.set(names, forKey: namesKey)
         // Built-in first, then by name.
         result.sort { ($0.isBuiltin ? 0 : 1, $0.name) < ($1.isBuiltin ? 0 : 1, $1.name) }
+        let now = Date()
+        turningOff = turningOff.filter { id, since in
+            active.contains(id) && now.timeIntervalSince(since) < 5
+        }
         if result != displays { displays = result }
         HotKeyCenter.shared.knownDisplaysChanged(result)
     }
@@ -135,7 +142,8 @@ final class DisplayManager: ObservableObject {
 
     /// Whether this display may be turned off right now (never leave zero active displays).
     func canDisable(_ d: Display) -> Bool {
-        d.isActive && displays.filter { $0.isActive && $0.id != d.id }.count > 0
+        d.isActive && turningOff[d.id] == nil
+            && displays.contains { $0.isActive && $0.id != d.id && turningOff[$0.id] == nil }
     }
 
     @discardableResult
@@ -158,6 +166,7 @@ final class DisplayManager: ObservableObject {
             return false
         }
         let ok = CGCompleteDisplayConfiguration(config, .forSession) == .success
+        if ok { turningOff[id] = enabled ? nil : Date() }
         lastError = ok ? nil : "Could not apply the display change."
         scheduleRefresh()
         return ok
