@@ -26,7 +26,7 @@ Build it yourself (only the Xcode Command Line Tools are needed, not Xcode):
 
 ```bash
 xcode-select --install   # if you don't have the tools yet
-git clone https://github.com/OWNER/display-toggle.git
+git clone https://github.com/wns349/display-toggle.git
 cd display-toggle
 ./scripts/install.sh      # builds, copies to /Applications, and opens it
 ```

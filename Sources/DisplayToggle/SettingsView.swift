@@ -124,7 +124,7 @@ struct SettingsView: View {
             Section("About") {
                 LabeledContent("Display Toggle", value: "Version \(appVersion)")
                 LabeledContent("Source code") {
-                    Link("GitHub", destination: URL(string: "https://github.com/OWNER/display-toggle")!)
+                    Link("GitHub", destination: URL(string: "https://github.com/wns349/display-toggle")!)
                 }
             }
         }
