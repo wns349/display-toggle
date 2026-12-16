@@ -88,7 +88,8 @@ struct DisplayPanel: View {
                 .disabled(!manager.hasDisabled)
             PanelButton("Settings…") {
                 NSApp.keyWindow?.close() // dismiss this panel
-                SettingsWindowController.shared.show()
+                // Next turn of the run loop, so closing the panel can't take focus back from Settings.
+                DispatchQueue.main.async { SettingsWindowController.shared.show() }
             }
             PanelButton("Quit Display Toggle") { NSApp.terminate(nil) }
                 .padding(.bottom, 6)

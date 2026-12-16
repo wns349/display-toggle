@@ -1,52 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// A recorded keyboard shortcut.
-struct Shortcut: Codable, Equatable {
-    var keyCode: UInt32
-    var modifiers: UInt32 // Carbon modifier mask (cmdKey, optionKey, ...)
-    var keyLabel: String
-
-    var displayString: String {
-        var s = ""
-        if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
-        if modifiers & UInt32(optionKey) != 0 { s += "⌥" }
-        if modifiers & UInt32(shiftKey) != 0 { s += "⇧" }
-        if modifiers & UInt32(cmdKey) != 0 { s += "⌘" }
-        return s + keyLabel
-    }
-
-    init(keyCode: UInt32, modifiers: UInt32, keyLabel: String) {
-        self.keyCode = keyCode
-        self.modifiers = modifiers
-        self.keyLabel = keyLabel
-    }
-
-    /// Builds a shortcut from a key event; nil if it has no ⌘/⌃/⌥ modifier.
-    init?(event: NSEvent) {
-        let f = event.modifierFlags
-        var m: UInt32 = 0
-        if f.contains(.command) { m |= UInt32(cmdKey) }
-        if f.contains(.option) { m |= UInt32(optionKey) }
-        if f.contains(.control) { m |= UInt32(controlKey) }
-        if f.contains(.shift) { m |= UInt32(shiftKey) }
-        let isFunctionKey = Shortcut.specialKeys[Int(event.keyCode)]?.hasPrefix("F") == true
-        guard m & UInt32(cmdKey | optionKey | controlKey) != 0 || isFunctionKey else { return nil }
-        let label = Shortcut.specialKeys[Int(event.keyCode)]
-            ?? (event.charactersIgnoringModifiers ?? "?").uppercased()
-        self.init(keyCode: UInt32(event.keyCode), modifiers: m, keyLabel: label)
-    }
-
-    static let specialKeys: [Int: String] = [
-        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",
-        kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12",
-        kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15", kVK_F16: "F16", kVK_F17: "F17",
-        kVK_F18: "F18", kVK_F19: "F19", kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥",
-        kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
-        kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_ForwardDelete: "⌦",
-    ]
-}
-
 /// What a shortcut does.
 enum HotKeyAction: Hashable {
     case enableAll
@@ -73,6 +27,8 @@ final class HotKeyCenter: ObservableObject {
     @Published private(set) var shortcuts: [String: Shortcut] = [:]
     /// Displays ever seen (stable key -> name), so shortcuts can be set for unplugged ones too.
     @Published private(set) var knownDisplays: [String: String] = [:]
+    /// Actions whose shortcut could not be registered (another app took it first).
+    @Published private(set) var failedActions: Set<String> = []
 
     private let storageKey = "shortcuts"
     private let knownKey = "knownExternalDisplays"
@@ -96,13 +52,29 @@ final class HotKeyCenter: ObservableObject {
 
     func shortcut(for action: HotKeyAction) -> Shortcut? { shortcuts[action.id] }
 
-    func set(_ shortcut: Shortcut?, for action: HotKeyAction) {
-        // One shortcut per key combination: drop it from any other action.
-        if let shortcut {
-            for (k, v) in shortcuts where v.keyCode == shortcut.keyCode && v.modifiers == shortcut.modifiers {
-                shortcuts[k] = nil
-            }
+    /// Display name of an action, as the Settings window shows it.
+    func name(forActionID id: String) -> String {
+        switch HotKeyAction(id: id) {
+        case .enableAll: return "Enable all displays"
+        case .toggle(let key): return "Toggle \(knownDisplays[key] ?? key)"
+        case nil: return id
         }
+    }
+
+    /// Why `shortcut` can't be used for `action`, or nil if it can. Call while recording
+    /// (hotkeys suspended), so this app's own registrations don't count as another app's.
+    func problem(with shortcut: Shortcut, for action: HotKeyAction) -> ShortcutProblem? {
+        if let p = ShortcutRules.basicProblem(shortcut) { return p }
+        if let current = shortcuts[action.id], current.sameCombo(as: shortcut) { return nil }
+        if let (otherID, _) = shortcuts.first(where: { $0.key != action.id && $0.value.sameCombo(as: shortcut) }) {
+            return .usedByAction(name(forActionID: otherID))
+        }
+        if ShortcutRules.matchesSystemHotKey(shortcut, in: ShortcutRules.systemHotKeys()) { return .usedByMacOS }
+        if ShortcutRules.tryRegister(shortcut) != noErr { return .usedByOtherApp }
+        return nil
+    }
+
+    func set(_ shortcut: Shortcut?, for action: HotKeyAction) {
         shortcuts[action.id] = shortcut
         if let data = try? JSONEncoder().encode(shortcuts) {
             UserDefaults.standard.set(data, forKey: storageKey)
@@ -151,17 +123,27 @@ final class HotKeyCenter: ObservableObject {
         for (_, (ref, _)) in registered { UnregisterEventHotKey(ref) }
         registered.removeAll()
         guard !suspended else { return }
+        var failed: Set<String> = []
         for (actionID, sc) in shortcuts {
-            var ref: EventHotKeyRef?
-            let hkID = EventHotKeyID(signature: OSType(0x4454_4F47), id: nextID) // 'DTOG'
-            let status = RegisterEventHotKey(sc.keyCode, sc.modifiers, hkID, GetApplicationEventTarget(), 0, &ref)
+            let (status, ref) = register(sc, id: nextID)
             if status == noErr, let ref {
                 registered[nextID] = (ref, actionID)
             } else {
+                failed.insert(actionID)
                 NSLog("DisplayToggle: could not register \(sc.displayString) (status \(status)); it may be taken by another app")
             }
             nextID &+= 1
         }
+        if failed != failedActions { failedActions = failed }
+    }
+
+    /// Registers one shortcut exclusively, so another app can't take the same combo while we hold it.
+    private func register(_ sc: Shortcut, id: UInt32) -> (OSStatus, EventHotKeyRef?) {
+        var ref: EventHotKeyRef?
+        let hkID = EventHotKeyID(signature: OSType(0x4454_4F47), id: id) // 'DTOG'
+        let status = RegisterEventHotKey(sc.keyCode, sc.modifiers, hkID, GetApplicationEventTarget(),
+                                         OptionBits(kEventHotKeyExclusive), &ref)
+        return (status, ref)
     }
 
     private func fire(_ id: UInt32) {

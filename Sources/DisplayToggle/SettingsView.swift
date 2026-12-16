@@ -1,59 +1,190 @@
 import AppKit
+import Carbon.HIToolbox
 import ServiceManagement
 import SwiftUI
 
-/// Click, then press a key combination. Esc cancels, Delete clears.
+/// Click the field, then press a key combination. The field shows modifiers as they are held.
+/// Esc or a click elsewhere cancels; Delete clears. A combo that is taken shows why, in red, and is not saved.
 struct ShortcutRecorder: View {
     let action: HotKeyAction
     @ObservedObject private var center = HotKeyCenter.shared
-    @State private var recording = false
-    @State private var monitor: Any?
+    @StateObject private var session = RecorderSession()
+
+    private var current: Shortcut? { center.shortcut(for: action) }
+
+    private var fieldText: String {
+        guard session.recording else { return current?.displayString ?? "Record Shortcut" }
+        return session.heldModifiers == 0 ? "Type shortcut" : Shortcut.symbols(for: session.heldModifiers) + "…"
+    }
+
+    private var note: (String, Color)? {
+        if let m = session.message { return (m, .red) }
+        if !session.recording && center.failedActions.contains(action.id) {
+            return ("Not active: already used by another app", .red)
+        }
+        return nil
+    }
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button(action: toggleRecording) {
-                Text(recording ? "Press keys…" : (center.shortcut(for: action)?.displayString ?? "Record Shortcut"))
-                    .frame(minWidth: 120)
-            }
-            if center.shortcut(for: action) != nil && !recording {
+        VStack(alignment: .trailing, spacing: 3) {
+            HStack(spacing: 4) {
+                ShortcutFieldView(text: fieldText,
+                                  recording: session.recording,
+                                  placeholder: session.recording || current == nil,
+                                  session: session)
+                    .frame(width: 140, height: 22)
                 Button {
+                    session.cancel()
                     center.set(nil, for: action)
                 } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.borderless)
                     .help("Clear shortcut")
+                    .opacity(current != nil && !session.recording ? 1 : 0)
+                    .disabled(current == nil || session.recording)
+            }
+            if let (text, color) = note {
+                Text(text).font(.caption).foregroundStyle(color)
             }
         }
-        .onDisappear(perform: stop)
+        .onAppear { session.action = action }
+        .onDisappear { session.cancel() }
     }
+}
 
-    private func toggleRecording() {
-        recording ? stop() : start()
-    }
+/// One recording at a time: key and modifier monitors, cancel on click-away or focus loss.
+final class RecorderSession: ObservableObject {
+    @Published private(set) var recording = false
+    @Published private(set) var heldModifiers: UInt32 = 0
+    @Published private(set) var message: String?
 
-    private func start() {
+    var action: HotKeyAction = .enableAll
+    weak var field: NSView?
+    private var monitors: [Any] = []
+    private var observers: [NSObjectProtocol] = []
+    private let center = HotKeyCenter.shared
+
+    func toggle() { recording ? cancel() : start() }
+
+    func start() {
+        guard !recording, let field, let window = field.window else { return }
+        // A menu bar app is often not the active app, and then its windows never see key events.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(field)
+
         recording = true
-        center.setSuspended(true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            switch Int(event.keyCode) {
-            case 53: stop() // Esc
-            case 51, 117: center.set(nil, for: action); stop() // Delete
-            default:
-                if let sc = Shortcut(event: event) {
-                    center.set(sc, for: action)
-                    stop()
-                } else {
-                    NSSound.beep() // needs ⌘, ⌃ or ⌥ (or an F-key)
-                }
-            }
-            return nil
-        }
+        message = nil
+        heldModifiers = Shortcut.carbonModifiers(NSEvent.modifierFlags)
+        center.setSuspended(true) // so pressing an existing hotkey records it instead of firing it
+
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event) ? nil : event
+        } as Any)
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let field = self.field else { return event }
+            let inside = event.window === field.window && field.bounds.contains(field.convert(event.locationInWindow, from: nil))
+            if !inside { self.cancel() } // a click on the field itself toggles via mouseDown
+            return event
+        } as Any)
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in self?.cancel() })
+        observers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.cancel() })
     }
 
-    private func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        if recording { center.setSuspended(false) }
+    func cancel() {
+        guard recording else { return }
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers.removeAll()
         recording = false
+        heldModifiers = 0
+        center.setSuspended(false)
+    }
+
+    /// Returns true when the event was used (and should not reach the rest of the window).
+    private func handle(_ event: NSEvent) -> Bool {
+        if event.type == .flagsChanged {
+            heldModifiers = Shortcut.carbonModifiers(event.modifierFlags)
+            return false
+        }
+        if event.isARepeat { return true }
+        let sc = Shortcut(event: event)
+        if sc.modifiers == 0 {
+            switch Int(event.keyCode) {
+            case kVK_Escape: message = nil; cancel(); return true
+            case kVK_Delete, kVK_ForwardDelete: message = nil; center.set(nil, for: action); cancel(); return true
+            default: break
+            }
+        }
+        if let problem = center.problem(with: sc, for: action) {
+            message = "\(sc.displayString): \(problem.message)" // keep recording so another combo can be tried
+            return true
+        }
+        message = nil
+        center.set(sc, for: action)
+        cancel()
+        return true
+    }
+}
+
+/// The recorder's field: AppKit, so it can take focus and know where clicks land.
+struct ShortcutFieldView: NSViewRepresentable {
+    let text: String
+    let recording: Bool
+    let placeholder: Bool
+    let session: RecorderSession
+
+    func makeNSView(context: Context) -> ShortcutField {
+        let v = ShortcutField()
+        v.onClick = { [weak session] in session?.toggle() }
+        session.field = v
+        return v
+    }
+
+    func updateNSView(_ v: ShortcutField, context: Context) {
+        v.text = text
+        v.recording = recording
+        v.placeholder = placeholder
+        session.field = v
+    }
+}
+
+final class ShortcutField: NSView {
+    var text = "" { didSet { if text != oldValue { needsDisplay = true; setAccessibilityValue(text) } } }
+    var recording = false { didSet { if recording != oldValue { needsDisplay = true } } }
+    var placeholder = false { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    var onClick: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Shortcut")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func accessibilityPerformPress() -> Bool { onClick?(); return true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let inset: CGFloat = recording ? 1.5 : 0.5
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 6, yRadius: 6)
+        NSColor.controlBackgroundColor.setFill()
+        path.fill()
+        (recording ? NSColor.controlAccentColor : NSColor.separatorColor).setStroke()
+        path.lineWidth = recording ? 2.5 : 1
+        path.stroke()
+
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize(for: .regular)),
+            .foregroundColor: placeholder && !(recording && text != "Type shortcut")
+                ? NSColor.secondaryLabelColor : NSColor.labelColor,
+        ]
+        let size = text.size(withAttributes: attrs)
+        text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2), withAttributes: attrs)
     }
 }
 
@@ -163,7 +294,12 @@ final class SettingsWindowController {
             w.center()
             window = w
         }
+        // A menu-bar-only app is usually not active; without this the window shows but gets no keys.
         NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
+        window?.makeKey()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            NSLog("DisplayToggle: settings shown (app active: \(NSApp.isActive), window key: \(self?.window?.isKeyWindow == true))")
+        }
     }
 }

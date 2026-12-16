@@ -43,6 +43,8 @@ macOS has no public API for disabling a connected display. Display Toggle uses `
 
 Shortcuts use Carbon `RegisterEventHotKey`, so no Accessibility permission is needed.
 
+To set one, click the field in Settings and press the combination; the keys you hold show as you press them. A shortcut needs ⌘, ⌃ or ⌥ (F-keys can be used alone). The recorder refuses, with a short note, combinations that are already used by another Display Toggle shortcut, by macOS (System Settings › Keyboard › Keyboard Shortcuts), by another app that registered it as a global hotkey, or that are common app shortcuts such as ⌘Q or ⌘C. Some apps claim keys in ways that can't be detected (menu shortcuts inside an app, or tools that watch the keyboard directly); if a shortcut does nothing, pick another. Run the recorder's rule checks with `scripts/test-shortcuts.sh`.
+
 ## Project layout
 
 ```
@@ -50,6 +52,7 @@ Sources/DisplayToggle/
   DisplayToggleApp.swift   menu bar app and menu
   DisplayManager.swift     enumerate displays, turn them on/off
   HotKeys.swift            global shortcuts
+  ShortcutRules.swift      which shortcuts are allowed (tested by scripts/test-shortcuts.sh)
   SettingsView.swift       settings window and shortcut recorder
 scripts/build-app.sh       builds build/DisplayToggle.app
 scripts/install.sh         builds and installs to /Applications
