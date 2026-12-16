@@ -27,65 +27,114 @@ struct DisplayToggleApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(manager: manager, hotkeys: hotkeys)
+            DisplayPanel(manager: manager)
         } label: {
             Image(systemName: manager.hasDisabled ? "display" : "display.2")
         }
-        .menuBarExtraStyle(.menu)
+        .menuBarExtraStyle(.window)
     }
 }
 
-struct MenuContent: View {
+/// Control Center–style panel: one switch per display, then a few menu-like actions.
+struct DisplayPanel: View {
     @ObservedObject var manager: DisplayManager
-    @ObservedObject var hotkeys: HotKeyCenter
 
     var body: some View {
-        if !manager.isSupported {
-            Text("Display on/off is not supported on this macOS version")
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Displays")
+                .font(.headline)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+
+            if !manager.isSupported {
+                Text("Turning displays off isn't supported on this macOS version.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.bottom, 6)
+            }
+
+            ForEach(manager.displays) { d in
+                DisplayRow(display: d, manager: manager)
+            }
+
+            if let err = manager.lastError {
+                Text(err)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 14).padding(.top, 4)
+            }
+
+            Divider().padding(.vertical, 6).padding(.horizontal, 14)
+
+            PanelButton("Turn All On") { manager.enableAll() }
+                .disabled(!manager.hasDisabled)
+            PanelButton("Settings…") {
+                NSApp.keyWindow?.close() // dismiss this panel
+                SettingsWindowController.shared.show()
+            }
+            PanelButton("Quit Display Toggle") { NSApp.terminate(nil) }
+                .padding(.bottom, 6)
         }
-        ForEach(manager.displays) { d in
-            Toggle(d.label, isOn: Binding(
-                get: { d.isActive },
-                set: { manager.setEnabled(d.id, $0) }
-            ))
-            .disabled(!manager.isSupported || (d.isActive && !manager.canDisable(d)))
-            .modifier(ShortcutHint(shortcut: hotkeys.shortcut(for: .toggle(displayKey: d.key))))
-        }
-        Divider()
-        Button("Enable All Displays") { manager.enableAll() }
-            .disabled(!manager.hasDisabled)
-            .modifier(ShortcutHint(shortcut: hotkeys.shortcut(for: .enableAll)))
-        if let err = manager.lastError {
-            Text(err)
-        }
-        Divider()
-        Button("Settings…") { SettingsWindowController.shared.show() }
-            .keyboardShortcut(",")
-        Button("Quit Display Toggle") { NSApp.terminate(nil) }
-            .keyboardShortcut("q")
+        .frame(width: 280)
     }
 }
 
-/// Shows the user's global shortcut next to a menu item (display only; the hotkey itself is global).
-struct ShortcutHint: ViewModifier {
-    let shortcut: Shortcut?
+struct DisplayRow: View {
+    let display: Display
+    @ObservedObject var manager: DisplayManager
 
-    func body(content: Content) -> some View {
-        if let shortcut, let ks = keyboardShortcut(shortcut) {
-            content.keyboardShortcut(ks)
-        } else {
-            content
+    private var locked: Bool { display.isActive && !manager.canDisable(display) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: display.isBuiltin ? "laptopcomputer" : "display")
+                .font(.system(size: 15))
+                .frame(width: 22)
+                .foregroundStyle(display.isActive ? .primary : .secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(display.name).lineLimit(1)
+                Text(display.isActive ? display.resolution : "Off")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: Binding(get: { display.isActive }, set: { manager.setEnabled(display.id, $0) }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!manager.isSupported || locked)
+                .help(locked ? "Can't turn off your only display" : (display.isActive ? "Turn off" : "Turn on"))
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+    }
+}
+
+/// Full-width, menu-item-like button with a hover highlight.
+struct PanelButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
     }
 
-    private func keyboardShortcut(_ s: Shortcut) -> KeyboardShortcut? {
-        // Only simple single-character keys can be shown by SwiftUI menus.
-        guard s.keyLabel.count == 1, let ch = s.keyLabel.lowercased().first else { return nil }
-        var mods: EventModifiers = []
-        if s.modifiers & 256 != 0 { mods.insert(.command) }   // cmdKey
-        if s.modifiers & 512 != 0 { mods.insert(.shift) }     // shiftKey
-        if s.modifiers & 2048 != 0 { mods.insert(.option) }   // optionKey
-        if s.modifiers & 4096 != 0 { mods.insert(.control) }  // controlKey
-        return KeyboardShortcut(KeyEquivalent(ch), modifiers: mods)
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(hovering && isEnabled ? Color.primary.opacity(0.1) : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isEnabled ? .primary : .tertiary)
+        .padding(.horizontal, 6)
+        .onHover { hovering = $0 }
     }
 }
