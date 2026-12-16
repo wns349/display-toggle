@@ -29,7 +29,7 @@ struct DisplayToggleApp: App {
         MenuBarExtra {
             DisplayPanel(manager: manager)
         } label: {
-            Image(systemName: manager.hasDisabled ? "display" : "display.2")
+            Image(nsImage: MenuBarIcon.image(on: !manager.hasDisabled))
         }
         .menuBarExtraStyle(.window)
     }
@@ -136,5 +136,45 @@ struct PanelButton: View {
         .foregroundStyle(isEnabled ? .primary : .tertiary)
         .padding(.horizontal, 6)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Menu bar icon matching the app icon: a monitor with a switch, drawn as a
+/// template image so macOS tints it for light/dark menu bars.
+/// The knob sits right when every display is on, left when one is off.
+enum MenuBarIcon {
+    private static var cache: [Bool: NSImage] = [:]
+
+    static func image(on: Bool) -> NSImage {
+        if let img = cache[on] { return img }
+        let img = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { _ in
+            NSColor.black.set()
+            // Screen outline
+            let screen = NSBezierPath(roundedRect: NSRect(x: 1.75, y: 1.75, width: 16.5, height: 10.5), xRadius: 2, yRadius: 2)
+            screen.lineWidth = 1.5
+            screen.stroke()
+            // Stand
+            NSBezierPath(rect: NSRect(x: 9.25, y: 12.5, width: 1.5, height: 2)).fill()
+            NSBezierPath(roundedRect: NSRect(x: 6.5, y: 14, width: 7, height: 1.5), xRadius: 0.75, yRadius: 0.75).fill()
+            // Switch. On: filled pill, knob cut out on the right. Off: outlined pill, filled knob on the left.
+            let pill = NSRect(x: 5.5, y: 4.75, width: 9, height: 4.5)
+            let d: CGFloat = 3
+            if on {
+                let path = NSBezierPath(roundedRect: pill, xRadius: 2.25, yRadius: 2.25)
+                path.append(NSBezierPath(ovalIn: NSRect(x: pill.maxX - d - 0.75, y: pill.minY + 0.75, width: d, height: d)))
+                path.windingRule = .evenOdd
+                path.fill()
+            } else {
+                let outline = NSBezierPath(roundedRect: pill.insetBy(dx: 0.5, dy: 0.5), xRadius: 1.75, yRadius: 1.75)
+                outline.lineWidth = 1
+                outline.stroke()
+                NSBezierPath(ovalIn: NSRect(x: pill.minX + 0.75, y: pill.minY + 0.75, width: d, height: d)).fill()
+            }
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = on ? "Display Toggle" : "Display Toggle (a display is off)"
+        cache[on] = img
+        return img
     }
 }

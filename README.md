@@ -28,10 +28,10 @@ Build it yourself (only the Xcode Command Line Tools are needed, not Xcode):
 xcode-select --install   # if you don't have the tools yet
 git clone https://github.com/OWNER/display-toggle.git
 cd display-toggle
-./scripts/build-app.sh
-cp -R build/DisplayToggle.app /Applications/
-open /Applications/DisplayToggle.app
+./scripts/install.sh      # builds, copies to /Applications, and opens it
 ```
+
+`scripts/install.sh` also updates an existing copy. To only build, run `./scripts/build-app.sh`; the app lands in `build/DisplayToggle.app`.
 
 The app is ad-hoc signed, not notarized. If macOS blocks it the first time, right-click the app, choose **Open**, then confirm. Once it's running, open the app again (from Finder, Launchpad or Spotlight) to show Settings.
 
@@ -52,6 +52,7 @@ Sources/DisplayToggle/
   HotKeys.swift            global shortcuts
   SettingsView.swift       settings window and shortcut recorder
 scripts/build-app.sh       builds build/DisplayToggle.app
+scripts/install.sh         builds and installs to /Applications
 scripts/make-icon.swift    draws Resources/AppIcon-1024.png
 spike/                     original command-line feasibility test
 ```
