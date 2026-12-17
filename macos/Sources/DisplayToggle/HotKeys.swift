@@ -22,7 +22,7 @@ final class HotKeyCenter: ObservableObject {
     static let shared = HotKeyCenter()
 
     @Published private(set) var shortcuts: [String: Shortcut] = [:]
-    /// Displays ever seen, built-in included (stable key -> name), so shortcuts can be set for unplugged ones too.
+    /// Displays ever seen, built-in included (stable key -> model name), so shortcuts can be set for unplugged ones too.
     @Published private(set) var knownDisplays: [String: String] = [:]
     /// Actions whose shortcut could not be registered (another app took it first).
     @Published private(set) var failedActions: Set<String> = []
@@ -54,9 +54,14 @@ final class HotKeyCenter: ObservableObject {
     /// Display name of an action, as the Settings window shows it.
     func name(forActionID id: String) -> String {
         switch HotKeyAction(id: id) {
-        case .toggle(let key): return "Toggle \(knownDisplays[key] ?? key)"
+        case .toggle(let key): return "Toggle \(displayName(forKey: key))"
         case nil: return id
         }
+    }
+
+    /// Nickname, else the remembered model name, of a display that may be unplugged.
+    func displayName(forKey key: String) -> String {
+        DisplayManager.shared.nickname(for: key) ?? knownDisplays[key] ?? key
     }
 
     /// Why `shortcut` can't be used for `action`, or nil if it can. Call while recording
@@ -92,8 +97,8 @@ final class HotKeyCenter: ObservableObject {
 
     func knownDisplaysChanged(_ displays: [Display]) {
         var changed = false
-        for d in displays where knownDisplays[d.key] != d.displayName {
-            knownDisplays[d.key] = d.displayName
+        for d in displays where knownDisplays[d.key] != d.modelName {
+            knownDisplays[d.key] = d.modelName
             changed = true
         }
         if changed { UserDefaults.standard.set(knownDisplays, forKey: knownKey) }
@@ -102,6 +107,7 @@ final class HotKeyCenter: ObservableObject {
     func forget(displayKey: String) {
         knownDisplays[displayKey] = nil
         UserDefaults.standard.set(knownDisplays, forKey: knownKey)
+        DisplayManager.shared.setNickname(nil, for: displayKey)
         set(nil, for: .toggle(displayKey: displayKey))
     }
 

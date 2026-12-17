@@ -5,18 +5,25 @@ import Foundation
 /// One display that macOS currently sees as connected ("online").
 struct Display: Identifiable, Equatable {
     let id: CGDirectDisplayID
-    /// Stable across reboots and replugs: vendor-model-serial.
+    /// Stable across reboots and replugs: vendor-model-serial, plus macOS's display UUID
+    /// for a second identical monitor (see DisplayKeys.assign).
     let key: String
+    /// The name macOS gives the monitor (its model).
     let name: String
+    /// The user's own name for it, if they gave one.
+    let nickname: String?
     let isBuiltin: Bool
     let isActive: Bool
     let width: Int
     let height: Int
 
-    /// Name, marked "(built-in)" unless macOS already says so.
-    var displayName: String {
+    /// Model name, marked "(built-in)" unless macOS already says so.
+    var modelName: String {
         isBuiltin && !name.localizedCaseInsensitiveContains("built-in") ? name + " (built-in)" : name
     }
+
+    /// What to call the display everywhere: the nickname, else the model name.
+    var displayName: String { nickname ?? modelName }
 
     var resolution: String { "\(String(width))×\(String(height))" }
 
@@ -38,6 +45,10 @@ final class DisplayManager: ObservableObject {
     private typealias ConfigureEnabledFn = @convention(c) (CGDisplayConfigRef?, CGDirectDisplayID, Bool) -> CGError
     private let configureEnabled: ConfigureEnabledFn?
     private let namesKey = "displayNames"
+    private let ownersKey = "displayKeyOwners"
+    private let nicknamesKey = "displayNicknames"
+    /// Display key -> nickname.
+    @Published private(set) var nicknames: [String: String] = [:]
     private var refreshPending = false
     /// Displays just turned off that macOS may still list as active for a moment.
     /// Counted as off, so two quick shortcuts can't turn off both of the last two displays.
@@ -47,6 +58,9 @@ final class DisplayManager: ObservableObject {
 
     private init() {
         configureEnabled = DisplayManager.loadConfigureEnabled()
+        let saved = UserDefaults.standard.dictionary(forKey: nicknamesKey) as? [String: String] ?? [:]
+        nicknames = saved.compactMapValues(DisplayKeys.cleanNickname) // also cuts values saved over the limit
+        if nicknames != saved { UserDefaults.standard.set(nicknames, forKey: nicknamesKey) }
         refresh()
         let me = Unmanaged.passUnretained(self).toOpaque()
         CGDisplayRegisterReconfigurationCallback({ _, flags, userInfo in
@@ -85,8 +99,25 @@ final class DisplayManager: ObservableObject {
         return Array(ids.prefix(Int(count)))
     }
 
-    static func stableKey(_ id: CGDirectDisplayID) -> String {
+    /// vendor-model-serial from the EDID. Two identical monitors can share it (same or zero serial).
+    static func baseKey(_ id: CGDirectDisplayID) -> String {
         "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(CGDisplaySerialNumber(id))"
+    }
+
+    static func uuid(_ id: CGDirectDisplayID) -> String? {
+        guard let u = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, u) as String?
+    }
+
+    /// Stable keys for these online displays, distinct even for identical monitors.
+    private func stableKeys(_ ids: [CGDirectDisplayID]) -> [String] {
+        var owners = UserDefaults.standard.dictionary(forKey: ownersKey) as? [String: String] ?? [:]
+        let before = owners
+        let keys = DisplayKeys.assign(ids.map {
+            DisplayKeys.Entry(base: Self.baseKey($0), uuid: Self.uuid($0), unit: CGDisplayUnitNumber($0))
+        }, owners: &owners)
+        if owners != before { UserDefaults.standard.set(owners, forKey: ownersKey) }
+        return keys
     }
 
     private func scheduleRefresh() {
@@ -110,21 +141,21 @@ final class DisplayManager: ObservableObject {
             }
         }
         var result: [Display] = []
-        for id in Self.list(online: true) {
-            let key = Self.stableKey(id)
+        let online = Self.list(online: true)
+        for (id, key) in zip(online, stableKeys(online)) {
             let builtin = CGDisplayIsBuiltin(id) != 0
             if let n = screenNames[id] { names[key] = n }
             let name = names[key] ?? (builtin ? "Built-in Display" : "Display \(id)")
             let mode = CGDisplayCopyDisplayMode(id)
             result.append(Display(
-                id: id, key: key, name: name, isBuiltin: builtin, isActive: active.contains(id),
+                id: id, key: key, name: name, nickname: nicknames[key], isBuiltin: builtin, isActive: active.contains(id),
                 width: mode?.width ?? Int(CGDisplayBounds(id).width),
                 height: mode?.height ?? Int(CGDisplayBounds(id).height)
             ))
         }
         UserDefaults.standard.set(names, forKey: namesKey)
-        // Built-in first, then by name.
-        result.sort { ($0.isBuiltin ? 0 : 1, $0.name) < ($1.isBuiltin ? 0 : 1, $1.name) }
+        // Built-in first, then by model name (not nickname, so renaming doesn't move rows).
+        result.sort { ($0.isBuiltin ? 0 : 1, $0.name, $0.key) < ($1.isBuiltin ? 0 : 1, $1.name, $1.key) }
         let now = Date()
         turningOff = turningOff.filter { id, since in
             active.contains(id) && now.timeIntervalSince(since) < 5
@@ -133,9 +164,17 @@ final class DisplayManager: ObservableObject {
         HotKeyCenter.shared.knownDisplaysChanged(result)
     }
 
-    /// Display names remembered from earlier sessions (for hotkeys of unplugged displays).
-    var rememberedNames: [String: String] {
-        UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:]
+    // MARK: - Nicknames
+
+    func nickname(for key: String) -> String? { nicknames[key] }
+
+    /// Saves a nickname (trimmed, cut to DisplayKeys.maxNicknameLength); empty removes it.
+    func setNickname(_ raw: String?, for key: String) {
+        let clean = raw.flatMap(DisplayKeys.cleanNickname)
+        guard nicknames[key] != clean else { return }
+        nicknames[key] = clean
+        UserDefaults.standard.set(nicknames, forKey: nicknamesKey)
+        refresh()
     }
 
     // MARK: - Actions

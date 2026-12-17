@@ -234,11 +234,73 @@ extension ShortcutField: NSViewToolTipOwner {
     }
 }
 
+/// The row's title: the nickname, else the model name. Double-click it, or click the pencil that
+/// shows on hover, to rename inline. Return saves, Esc cancels, a click elsewhere saves; empty removes the nickname.
+struct DisplayNameEditor: View {
+    let key: String
+    let title: String
+    @ObservedObject private var manager = DisplayManager.shared
+    @State private var editing = false
+    @State private var text = ""
+    @State private var hovering = false
+    @State private var cancelled = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if editing {
+            TextField("Nickname", text: $text, prompt: Text("Nickname"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 200)
+                .focused($focused)
+                .onChange(of: text) { new in
+                    // Stop at the limit while typing (grapheme clusters: an emoji counts as one).
+                    if new.count > DisplayKeys.maxNicknameLength {
+                        text = String(new.prefix(DisplayKeys.maxNicknameLength))
+                    }
+                }
+                .onSubmit { finish(save: true) }
+                .onExitCommand { finish(save: false) }
+                .onChange(of: focused) { f in if !f { finish(save: !cancelled) } }
+                .onAppear { DispatchQueue.main.async { focused = true } }
+        } else {
+            HStack(spacing: 4) {
+                Text(title).lineLimit(1).truncationMode(.tail)
+                    .onTapGesture(count: 2, perform: begin)
+                    .help("Double-click to rename")
+                Button(action: begin) {
+                    Image(systemName: "pencil").font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .opacity(hovering ? 1 : 0)
+                .help("Rename")
+                .accessibilityLabel("Rename \(title)")
+            }
+            .onHover { hovering = $0 }
+        }
+    }
+
+    private func begin() {
+        text = manager.nickname(for: key) ?? ""
+        cancelled = false
+        editing = true
+    }
+
+    private func finish(save: Bool) {
+        guard editing else { return }
+        cancelled = !save
+        if save { manager.setNickname(text, for: key) }
+        editing = false
+    }
+}
+
 /// One display in Settings: name and state, its shortcut, and its switch, on one line.
 /// Unplugged displays that have been seen before stay listed, so their shortcut can be kept or forgotten.
 struct DisplaySettingsRow: View {
     let key: String
-    let name: String
+    /// The monitor's model name (not the nickname).
+    let modelName: String
     let display: Display?
     @ObservedObject private var manager = DisplayManager.shared
     @ObservedObject private var center = HotKeyCenter.shared
@@ -246,10 +308,14 @@ struct DisplaySettingsRow: View {
 
     private var action: HotKeyAction { .toggle(displayKey: key) }
     private var locked: Bool { display.map { $0.isActive && !manager.canDisable($0) } ?? false }
+    private var nickname: String? { manager.nicknames[key] }
+    private var title: String { nickname ?? modelName }
 
+    /// "On · 2560×1440", after the model name when the title is a nickname.
     private var status: String {
-        guard let display else { return "Not connected" }
-        return display.isActive ? "On · \(display.resolution)" : "Off"
+        let state: String
+        if let display { state = display.isActive ? "On · \(display.resolution)" : "Off" } else { state = "Not connected" }
+        return nickname == nil ? state : "\(modelName) · \(state)"
     }
 
     private var note: String? {
@@ -264,16 +330,17 @@ struct DisplaySettingsRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).lineLimit(1).truncationMode(.middle)
+                    DisplayNameEditor(key: key, title: title)
                     HStack(spacing: 3) {
                         Text(status).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle)
                         if display == nil {
                             Button { center.forget(displayKey: key) } label: {
                                 Image(systemName: "xmark.circle.fill").font(.caption)
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                            .help("Forget this display and its shortcut")
+                            .help("Forget this display, its nickname and its shortcut")
                         }
                     }
                 }
@@ -284,9 +351,9 @@ struct DisplaySettingsRow: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .disabled(display == nil || !manager.isSupported || locked)
-                    .help(display == nil ? "Not connected"
+                    .help(display == nil ? "\(title) is not connected"
                           : locked ? "Can't turn off your only display"
-                          : (display!.isActive ? "Turn off" : "Turn on"))
+                          : "\(display!.isActive ? "Turn off" : "Turn on") \(title)")
             }
             if let note {
                 Text(note).font(.caption).foregroundStyle(.red)
@@ -309,17 +376,17 @@ struct SettingsView: View {
         let connected = Set(manager.displays.map(\.key))
         return center.knownDisplays.keys
             .filter { !connected.contains($0) }
-            .sorted { (center.knownDisplays[$0] ?? "") < (center.knownDisplays[$1] ?? "") }
+            .sorted { (center.knownDisplays[$0] ?? "", $0) < (center.knownDisplays[$1] ?? "", $1) }
     }
 
     var body: some View {
         Form {
             Section("Displays") {
                 ForEach(manager.displays) { d in
-                    DisplaySettingsRow(key: d.key, name: d.displayName, display: d)
+                    DisplaySettingsRow(key: d.key, modelName: d.modelName, display: d)
                 }
                 ForEach(unpluggedKeys, id: \.self) { key in
-                    DisplaySettingsRow(key: key, name: center.knownDisplays[key] ?? key, display: nil)
+                    DisplaySettingsRow(key: key, modelName: center.knownDisplays[key] ?? key, display: nil)
                 }
                 if let err = manager.lastError {
                     Text(err).font(.caption).foregroundStyle(.red)

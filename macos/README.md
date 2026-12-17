@@ -6,6 +6,7 @@ A small, free macOS menu bar app that turns an external monitor **off as if it w
 
 - Menu bar panel with an on/off switch for each display, plus **Turn All On**.
 - A global keyboard shortcut you choose for each display, set right in its row in Settings.
+- An optional nickname for each display (double-click its name in Settings), to tell identical monitors apart.
 - Launch at login.
 - Safe by design:
   - It never turns off your last active display, even if two shortcuts are pressed at once.
@@ -45,7 +46,8 @@ To set one, click the field in Settings and press the combination; the keys you 
 ```
 Sources/DisplayToggle/
   DisplayToggleApp.swift   menu bar app and menu
-  DisplayManager.swift     enumerate displays, turn them on/off
+  DisplayManager.swift     enumerate displays, turn them on/off, nicknames
+  DisplayKeys.swift        stable display keys, nickname rules (tested by scripts/test-display-keys.sh)
   HotKeys.swift            global shortcuts
   ShortcutRules.swift      which shortcuts are allowed (tested by scripts/test-shortcuts.sh)
   SettingsView.swift       settings window and shortcut recorder

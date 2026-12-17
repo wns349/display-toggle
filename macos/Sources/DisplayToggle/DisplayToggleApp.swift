@@ -104,6 +104,12 @@ struct DisplayRow: View {
 
     private var locked: Bool { display.isActive && !manager.canDisable(display) }
 
+    /// "2560×1440" or "Off", after the model name when the title is a nickname.
+    private var subtitle: String {
+        let state = display.isActive ? display.resolution : "Off"
+        return display.nickname == nil ? state : "\(display.modelName) · \(state)"
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: display.isBuiltin ? "laptopcomputer" : "display")
@@ -111,8 +117,8 @@ struct DisplayRow: View {
                 .frame(width: 22)
                 .foregroundStyle(display.isActive ? .primary : .secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(display.name).lineLimit(1)
-                Text(display.isActive ? display.resolution : "Off")
+                Text(display.displayName).lineLimit(1).truncationMode(.tail)
+                Text(subtitle).lineLimit(1).truncationMode(.middle)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
@@ -121,7 +127,8 @@ struct DisplayRow: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .disabled(!manager.isSupported || locked)
-                .help(locked ? "Can't turn off your only display" : (display.isActive ? "Turn off" : "Turn on"))
+                .help(locked ? "Can't turn off your only display"
+                      : "\(display.isActive ? "Turn off" : "Turn on") \(display.displayName)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
