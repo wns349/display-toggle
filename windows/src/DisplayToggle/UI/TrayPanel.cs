@@ -130,10 +130,13 @@ internal sealed class TrayPanel : Form
             x = wa.Left > b.Left ? wa.Left + margin : wa.Right - Width - margin; // left or right
         }
         Location = new Point(x, y);
+        CreateControl(); // make the window before showing it, so it can take the foreground right away
         Show();
+        // Showing can hand focus straight back to the taskbar, which closes (and disposes) the panel.
+        if (IsDisposed) return;
         // The tray click lets this app take the foreground, so the panel gets focus and closes when it loses it.
         SetForegroundWindow(Handle);
-        Activate();
+        if (!IsDisposed) Activate();
     }
 
     private void CloseQuietly() { _closing = true; Close(); }

@@ -22,6 +22,9 @@ internal static class Program
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        // A UI glitch must not end the app: the app is what turns displays back on when it quits.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => ErrorLog.Write(e.Exception);
         Theme.Load();
         var app = new App();
 

@@ -86,6 +86,7 @@ internal sealed class App : ApplicationContext
             _panel = null; // a closed modeless form disposes itself
         };
         _panel.ShowNear(Cursor.Position);
+        if (_panel is { IsDisposed: true }) _panel = null;
     }
 
     public void ShowSettings()

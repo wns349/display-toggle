@@ -43,7 +43,7 @@ monitors keep separate shortcuts and nicknames. Moving a monitor to another port
 Shortcuts use `RegisterHotKey`. Some combos are taken in ways no app can detect (for example keys an app
 only handles while it's in front); if a shortcut does nothing, pick another.
 
-Settings are kept in `%APPDATA%\DisplayToggle\settings.json`; launch at login uses the per-user `Run` key.
+Settings are kept in `%APPDATA%\DisplayToggle\settings.json`; launch at login uses the per-user `Run` key. Unexpected errors are logged to `errors.log` in the same folder instead of closing the app.
 
 ## Build and test
 
