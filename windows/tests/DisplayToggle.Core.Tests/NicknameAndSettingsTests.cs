@@ -58,3 +58,22 @@ public class NicknameAndSettingsTests
         File.Delete(path);
     }
 }
+
+public class DisplayNamesTests
+{
+    private const string Uid0 = @"\\?\display#default_monitor#4&17f0ff54&0&uid0#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+    private const string Uid1 = @"\\?\display#default_monitor#4&17f0ff54&0&uid1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+
+    [Fact] public void NumberedFromDevicePath() => Assert.Equal("Display 2", DisplayNames.Fallback(Uid1, 7));
+
+    [Fact]
+    public void SameNameWhateverTheOrder()
+    {
+        // Names used to come from list position and swapped when a display went off (seen in VirtualBox).
+        Assert.Equal("Display 1", DisplayNames.Fallback(Uid0, 5));
+        Assert.Equal("Display 2", DisplayNames.Fallback(Uid1, 3));
+    }
+
+    [Fact] public void LargeUidUsesTargetId() => Assert.Equal("Display 5", DisplayNames.Fallback(@"\\?\display#dell#5&1&uid4353#{x}", 4));
+    [Fact] public void NoDevicePathUsesTargetId() => Assert.Equal("Display 1", DisplayNames.Fallback("target:0000:0", 0));
+}

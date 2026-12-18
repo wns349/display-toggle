@@ -2,7 +2,7 @@
 // turned off as if unplugged and back on, using the same code as the tray app.
 //
 //   displaytest list               show the displays Windows sees
-//   displaytest test [n] [sec]     turn display n (default: first non-built-in one) off for sec seconds (default 8), then on
+//   displaytest test [n] [sec]     turn display n (default: the last non-built-in one) off for sec seconds (default 8), then on
 //   displaytest guard              try to turn off every display at once; only one may go off
 //   displaytest restore            recovery: put back the layout saved in Windows Settings
 //   displaytest selfcheck          check the native struct layouts and that Windows answers (used by CI)
@@ -55,7 +55,7 @@ try
             Print("before");
             DisplayInfo? target = args.Length > 1 && int.TryParse(args[1], out var n) && n >= 0 && n < manager.Displays.Count
                 ? manager.Displays[n]
-                : manager.Displays.FirstOrDefault(d => !d.IsBuiltin && d.IsActive) ?? manager.Displays.Skip(1).FirstOrDefault(d => d.IsActive);
+                : manager.Displays.LastOrDefault(d => !d.IsBuiltin && d.IsActive) ?? manager.Displays.Skip(1).FirstOrDefault(d => d.IsActive);
             var seconds = args.Length > 2 && double.TryParse(args[2], out var s) ? s : 8;
             if (target is null || manager.Displays.Count(d => d.IsActive) < 2)
             {

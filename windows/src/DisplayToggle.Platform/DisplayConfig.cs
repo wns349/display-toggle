@@ -95,7 +95,7 @@ public static class DisplayConfig
             }
             var builtin = IsInternal(p.targetInfo.outputTechnology) || IsInternal(name.outputTechnology);
             var friendly = string.IsNullOrWhiteSpace(name.monitorFriendlyDeviceName)
-                ? (builtin ? "Built-in Display" : $"Display {result.Count + 1}")
+                ? (builtin ? "Built-in Display" : DisplayNames.Fallback(key, p.targetInfo.id))
                 : name.monitorFriendlyDeviceName.Trim();
             result.Add(new DisplayTarget(key, friendly, builtin, active, w, h, name.monitorDevicePath ?? ""));
         }
