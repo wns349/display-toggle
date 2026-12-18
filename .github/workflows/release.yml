@@ -1,0 +1,76 @@
+name: Release
+
+# Push a tag such as v0.1.0 to build both apps and publish a GitHub release with them.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: scripts/test.sh
+      - name: Build the app and the disk image
+        run: |
+          export VERSION="${GITHUB_REF_NAME#v}"
+          scripts/build-app.sh
+          mkdir -p dmg && cp -R build/DisplayToggle.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Display Toggle" -srcfolder dmg -ov -format UDZO "build/DisplayToggle-$VERSION-macOS.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: macos/build/*.dmg
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Unit tests
+        run: dotnet test tests/DisplayToggle.Core.Tests -c Release
+      - name: Publish (single self-contained .exe per architecture)
+        shell: pwsh
+        run: |
+          $v = "$env:GITHUB_REF_NAME".TrimStart("v")
+          New-Item out/release -ItemType Directory -Force | Out-Null
+          foreach ($arch in "x64", "arm64") {
+            dotnet publish src/DisplayToggle -c Release -r "win-$arch" --self-contained `
+              -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+              -p:EnableCompressionInSingleFile=true -p:DebugType=none -p:Version=$v -o "out/$arch"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Copy-Item "out/$arch/DisplayToggle.exe" "out/release/DisplayToggle-$v-Windows-$arch.exe"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: windows/out/release/*.exe
+
+  release:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" assets/* \
+            --title "Display Toggle ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 
 APP=build/DisplayToggle.app
-VERSION=0.1.0
+VERSION=${VERSION:-0.1.0}
 BUNDLE_ID=io.github.displaytoggle
 
 # Universal binary when both architectures build; otherwise the host architecture.
