@@ -4,6 +4,17 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var signalSources: [DispatchSourceSignal] = []
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // One copy at a time. A second copy (say, one in Downloads and one in Applications) would
+        // turn displays back on behind the first one's back and fight it for the shortcuts, so it
+        // asks the running copy to show Settings and leaves without touching any display.
+        if SingleInstance.anotherIsRunning() {
+            SingleInstance.askRunningCopyToShowSettings()
+            exit(0)
+        }
+        SingleInstance.listen { SettingsWindowController.shared.show() }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // A display left off by a crash or force-quit of an earlier run comes back now.
         DisplayManager.shared.enableAll()
@@ -35,6 +46,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // Never leave a monitor dark with no app around to turn it back on.
         DisplayManager.shared.enableAll()
+    }
+}
+
+/// Keeps one copy of the app running per user.
+enum SingleInstance {
+    private static let showSettings = Notification.Name("io.github.displaytoggle.showSettings")
+
+    static func anotherIsRunning() -> Bool {
+        let me = ProcessInfo.processInfo.processIdentifier
+        guard let id = Bundle.main.bundleIdentifier else { return false } // a bare `swift run` binary
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .contains { $0.processIdentifier != me && !$0.isTerminated }
+    }
+
+    static func askRunningCopyToShowSettings() {
+        DistributedNotificationCenter.default().postNotificationName(
+            showSettings, object: nil, userInfo: nil, deliverImmediately: true)
+    }
+
+    static func listen(_ handler: @escaping () -> Void) {
+        DistributedNotificationCenter.default().addObserver(
+            forName: showSettings, object: nil, queue: .main) { _ in handler() }
     }
 }
 
