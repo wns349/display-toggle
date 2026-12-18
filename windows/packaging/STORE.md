@@ -27,16 +27,16 @@ CI builds a self-signed test bundle on every push (artifact **DisplayToggle-stor
 1. Create a free individual developer account at https://storedeveloper.microsoft.com
    (ID verification can take a few days).
 2. In Partner Center: **Apps and games > New product > MSIX or PWA app**, reserve the name **Display Toggle**.
-3. Open **Product management > Product identity** and copy three values into the repository's
-   Actions variables (GitHub > Settings > Secrets and variables > Actions > **Variables**). They are not secret.
+3. The values from **Product management > Product identity** are in the `env:` block at the top of
+   `.github/workflows/windows.yml` (they are not secret):
 
-   | Variable | Partner Center field | Looks like |
-   | --- | --- | --- |
-   | `STORE_IDENTITY_NAME` | Package/Identity/Name | `12345JunsungLim.DisplayToggle` |
-   | `STORE_PUBLISHER` | Package/Identity/Publisher | `CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX` |
-   | `STORE_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName | `Junsung Lim` |
+   | Workflow value | Partner Center field |
+   | --- | --- |
+   | `STORE_IDENTITY_NAME` | Package/Identity/Name (`jslim.dev.DisplayToggle`) |
+   | `STORE_PUBLISHER` | Package/Identity/Publisher |
+   | `STORE_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName (`jslim.dev`) |
 
-4. Re-run the Windows workflow. It now also uploads **DisplayToggle-store-upload**, the bundle to submit.
+   Each Windows workflow run uploads **DisplayToggle-store-upload**, the bundle to submit.
 
 ## Each submission
 
