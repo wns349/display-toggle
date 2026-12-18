@@ -1,0 +1,131 @@
+using DisplayToggle.Core;
+using DisplayToggle.Platform;
+using DisplayToggle.UI;
+using Microsoft.Win32;
+
+namespace DisplayToggle;
+
+/// <summary>The tray app: icon, panel, Settings, shortcuts, and making sure displays come back.</summary>
+internal sealed class App : ApplicationContext
+{
+    public SettingsStore Store { get; }
+    public DisplayManager Displays { get; }
+    public HotKeys HotKeys { get; }
+
+    private readonly NotifyIcon _tray;
+    private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 300 };
+    private readonly Control _invoker = new();
+    private TrayPanel? _panel;
+    private SettingsForm? _settings;
+    private bool _restored;
+
+    public App()
+    {
+        _invoker.CreateControl();
+        Store = new SettingsStore(SettingsStore.DefaultPath());
+        Store.Load();
+        Displays = new DisplayManager(Store, new WindowsDisplayBackend());
+        HotKeys = new HotKeys(Store, key => Displays.Toggle(key));
+
+        // A display left off by a crash or force-quit of an earlier run comes back now.
+        Displays.RestoreTurnedOff();
+        HotKeys.RegisterAll();
+        try { LaunchAtLogin.RefreshPath(); } catch { /* not important */ }
+
+        _tray = new NotifyIcon { Visible = true };
+        _tray.MouseUp += (_, e) => { if (e.Button is MouseButtons.Left or MouseButtons.Right) TogglePanel(); };
+        UpdateTrayIcon();
+        Displays.Changed += () => RunOnUi(UpdateTrayIcon);
+
+        // Windows reports display changes (replug, sign-in, Settings) here; wait for them to settle.
+        _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); Displays.Refresh(); };
+        SystemEvents.DisplaySettingsChanged += OnSystemDisplayChange;
+        SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
+        SystemEvents.SessionEnding += (_, _) => RestoreDisplays();
+        Application.ApplicationExit += (_, _) => RestoreDisplays();
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => RestoreDisplays();
+    }
+
+    private void RunOnUi(Action a)
+    {
+        if (_invoker.InvokeRequired) _invoker.BeginInvoke(a); else a();
+    }
+
+    private void OnSystemDisplayChange(object? sender, EventArgs e) => RunOnUi(() => { _refreshTimer.Stop(); _refreshTimer.Start(); });
+
+    private void OnPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)) return;
+        RunOnUi(() =>
+        {
+            Theme.Load();
+            UpdateTrayIcon();
+            _settings?.ApplyTheme();
+        });
+    }
+
+    private void UpdateTrayIcon()
+    {
+        var on = !Displays.HasDisabled;
+        _tray.Icon = Icons.Tray(on, SystemInformation.SmallIconSize.Width);
+        _tray.Text = on ? "Display Toggle" : "Display Toggle (a display is off)";
+    }
+
+    private DateTime _panelClosedAt;
+
+    private void TogglePanel()
+    {
+        if (_panel is { IsDisposed: false, Visible: true }) { _panel.Close(); return; }
+        // Clicking the tray icon while the panel is open first closes it (it loses focus); don't reopen it.
+        if (DateTime.UtcNow - _panelClosedAt < TimeSpan.FromMilliseconds(300)) return;
+        Displays.Refresh();
+        _panel = new TrayPanel(this);
+        _panel.FormClosed += (_, _) =>
+        {
+            _panelClosedAt = DateTime.UtcNow;
+            _panel = null; // a closed modeless form disposes itself
+        };
+        _panel.ShowNear(Cursor.Position);
+    }
+
+    public void ShowSettings()
+    {
+        if (_settings is null || _settings.IsDisposed)
+        {
+            Displays.Refresh();
+            _settings = new SettingsForm(this);
+            _settings.FormClosed += (_, _) => _settings = null;
+            _settings.Show();
+        }
+        if (_settings.WindowState == FormWindowState.Minimized) _settings.WindowState = FormWindowState.Normal;
+        _settings.Activate();
+        _settings.BringToFront();
+    }
+
+    /// <summary>Never leave a monitor dark with no app around to turn it back on.</summary>
+    private void RestoreDisplays()
+    {
+        if (_restored) return;
+        _restored = true;
+        try { Displays.RestoreTurnedOff(); } catch { /* best effort while exiting */ }
+    }
+
+    public void Quit()
+    {
+        RestoreDisplays();
+        ExitThread();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        RestoreDisplays();
+        SystemEvents.DisplaySettingsChanged -= OnSystemDisplayChange;
+        SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
+        _tray.Visible = false;
+        _tray.Dispose();
+        HotKeys.Dispose();
+        _settings?.Close();
+        _panel?.Close();
+        base.ExitThreadCore();
+    }
+}

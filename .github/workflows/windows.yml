@@ -1,0 +1,60 @@
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  pull_request:
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Unit tests
+        run: dotnet test tests/DisplayToggle.Core.Tests -c Release --logger "console;verbosity=normal"
+
+      - name: Publish (x64 and arm64, single self-contained .exe each)
+        shell: pwsh
+        run: |
+          foreach ($rid in "win-x64", "win-arm64") {
+            foreach ($proj in "src/DisplayToggle", "src/DisplayTest") {
+              dotnet publish $proj -c Release -r $rid --self-contained `
+                -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+                -p:EnableCompressionInSingleFile=true -p:DebugType=none -o "out/$rid"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: Self-check on the runner (struct layouts, display query)
+        run: out/win-x64/displaytest.exe selfcheck
+
+      - name: Smoke test (the app starts and keeps running)
+        shell: pwsh
+        continue-on-error: true # the runner's desktop session can differ from a real one
+        run: |
+          $p = Start-Process out/win-x64/DisplayToggle.exe -PassThru
+          Start-Sleep -Seconds 8
+          if ($p.HasExited) { Write-Error "DisplayToggle exited early with code $($p.ExitCode)"; exit 1 }
+          Stop-Process -Id $p.Id
+          Write-Host "DisplayToggle ran for 8 seconds"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DisplayToggle-windows-x64
+          path: windows/out/win-x64/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DisplayToggle-windows-arm64
+          path: windows/out/win-arm64/*.exe

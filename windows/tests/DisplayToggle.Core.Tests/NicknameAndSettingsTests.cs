@@ -1,0 +1,60 @@
+using DisplayToggle.Core;
+
+public class NicknameAndSettingsTests
+{
+    [Fact] public void TrimsSpaces() => Assert.Equal("Left Dell", Nicknames.Clean("  Left Dell  "));
+    [Fact] public void EmptyRemoves() => Assert.Null(Nicknames.Clean("   "));
+    [Fact] public void CutsAt24() => Assert.Equal(new string('a', 24), Nicknames.Clean(new string('a', 30)));
+
+    [Fact]
+    public void EmojiCountsAsOne()
+    {
+        var s = string.Concat(Enumerable.Repeat("👍🏽", 30)); // skin-tone emoji: several UTF-16 units each
+        var clean = Nicknames.Clean(s)!;
+        Assert.Equal(24, Nicknames.Length(clean));
+        Assert.StartsWith("👍🏽", clean);
+    }
+
+    [Fact]
+    public void SubtitleShowsModelWhenNicknamed()
+    {
+        var d = new DisplayInfo { Key = "k", Name = "DELL S2725QC", Nickname = "Left", IsActive = true, Width = 2560, Height = 1440 };
+        Assert.Equal("Left", d.DisplayName);
+        Assert.Equal("DELL S2725QC · On · 2560×1440", d.SettingsStatus);
+        Assert.Equal("On · 2560×1440", (d with { Nickname = null }).SettingsStatus);
+        Assert.Equal("Off", (d with { Nickname = null, IsActive = false }).PanelSubtitle);
+    }
+
+    [Fact]
+    public void BuiltinIsMarked() =>
+        Assert.Equal("Generic PnP (built-in)", new DisplayInfo { Key = "k", Name = "Generic PnP", IsBuiltin = true }.ModelName);
+
+    [Fact]
+    public void SettingsRoundTripAndCleanOnLoad()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "dt-test-" + Guid.NewGuid());
+        var path = Path.Combine(dir, "settings.json");
+        var store = new SettingsStore(path);
+        store.Load();
+        store.Settings.Shortcuts["dell"] = new Shortcut('D', Mods.Ctrl | Mods.Alt, "D");
+        store.Settings.Nicknames["dell"] = new string('x', 40);
+        store.Settings.TurnedOff.Add("dell");
+        store.Save();
+
+        var again = new SettingsStore(path).Load();
+        Assert.Equal("Ctrl+Alt+D", again.Shortcuts["dell"].Text);
+        Assert.Equal(24, again.Nicknames["dell"].Length);
+        Assert.Equal(new[] { "dell" }, again.TurnedOff);
+        Directory.Delete(dir, true);
+    }
+
+    [Fact]
+    public void BrokenFileGivesDefaults()
+    {
+        var path = Path.GetTempFileName();
+        File.WriteAllText(path, "{ not json");
+        var s = new SettingsStore(path).Load();
+        Assert.Empty(s.Shortcuts);
+        File.Delete(path);
+    }
+}

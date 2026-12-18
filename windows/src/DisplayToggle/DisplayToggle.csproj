@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <AssemblyName>DisplayToggle</AssemblyName>
+    <RootNamespace>DisplayToggle</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- WinForms by framework reference (same result as UseWindowsForms, and it also builds on macOS/Linux). -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+    <Using Include="System.Drawing" />
+    <Using Include="System.Windows.Forms" />
+    <Using Include="DisplayToggle.Core.Shortcut" Alias="Shortcut" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DisplayToggle.Core\DisplayToggle.Core.csproj" />
+    <ProjectReference Include="..\DisplayToggle.Platform\DisplayToggle.Platform.csproj" />
+  </ItemGroup>
+</Project>

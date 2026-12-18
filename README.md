@@ -11,18 +11,19 @@ Turn an external monitor **off as if it were unplugged**, without touching the c
 | Platform | Status | Folder |
 | --- | --- | --- |
 | macOS 13+ (Intel and Apple Silicon) | Available | [`macos/`](macos/) |
-| Windows 10/11 | Planned | `windows/` (not started) |
+| Windows 10/11 (x64 and Arm64) | Preview | [`windows/`](windows/) |
 
-See [macos/README.md](macos/README.md) for install and build steps.
+See [macos/README.md](macos/README.md) and [windows/README.md](windows/README.md) for install and build steps.
 
-### Windows (planned)
+### Windows (preview)
 
-Windows can do this with a public API (`SetDisplayConfig` / `QueryDisplayConfig`), so it will be a separate small native tray app with the same behaviour: a switch per monitor, a shortcut per monitor, and never turning off the last screen. Contributions are welcome, especially from anyone who can test on a Windows PC with two monitors.
+Windows does this with a public API (`SetDisplayConfig`), so it's a separate small tray app with the same features. It hasn't been tried on real monitors yet; reports from anyone with a Windows PC and two screens are welcome.
 
 ## Repository layout
 
 ```
 macos/     Swift menu bar app (see macos/README.md)
+windows/   C# tray app (see windows/README.md)
 docs/      screenshots and icon used by the READMEs
 LICENSE    MIT
 ```

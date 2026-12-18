@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>0.1.0</Version>
+    <Company>display-toggle contributors</Company>
+    <Product>Display Toggle</Product>
+    <Copyright>MIT License</Copyright>
+    <!-- Lets the Windows projects build on macOS/Linux too (e.g. to check they compile). -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+</Project>
