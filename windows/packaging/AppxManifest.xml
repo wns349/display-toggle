@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Template for the Microsoft Store (MSIX) package. build-msix.ps1 fills in the $TOKENS$.
+  IDENTITY_NAME, PUBLISHER and PUBLISHER_DISPLAY_NAME must match Partner Center
+  (Product identity page) for a Store upload; any values work for a self-signed test package.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 rescap">
+
+  <Identity Name="$IDENTITY_NAME$" Publisher="$PUBLISHER$" Version="$VERSION$" ProcessorArchitecture="$ARCH$" />
+
+  <Properties>
+    <DisplayName>Display Toggle</DisplayName>
+    <PublisherDisplayName>$PUBLISHER_DISPLAY_NAME$</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="DisplayToggle" Executable="DisplayToggle.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Display Toggle"
+        Description="Turn external monitors off and on from the system tray, as if unplugged."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- "Launch at login". Off until the user turns it on in Settings. TaskId matches LaunchAtLogin.cs. -->
+        <uap5:Extension Category="windows.startupTask" Executable="DisplayToggle.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="DisplayToggleStartup" Enabled="false" DisplayName="Display Toggle" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- A desktop (Win32) app: needed to change the display configuration and register global shortcuts. -->
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

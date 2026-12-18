@@ -48,7 +48,7 @@ internal sealed class SettingsForm : Form
         _login.Toggled += on =>
         {
             try { LaunchAtLogin.Set(on); _loginError.Text = ""; }
-            catch (Exception e) { _loginError.Text = "Couldn't change: " + e.Message; }
+            catch (Exception e) { _loginError.Text = "Couldn't turn this on: " + e.Message; }
             _login.Checked = SafeLaunchAtLogin();
             PerformLayout();
         };

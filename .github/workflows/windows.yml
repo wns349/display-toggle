@@ -49,6 +49,36 @@ jobs:
           Stop-Process -Id $p.Id
           Write-Host "DisplayToggle ran for 8 seconds"
 
+      - name: Store package, self-signed for testing (x64 + arm64 bundle)
+        shell: pwsh
+        run: |
+          ./packaging/build-msix.ps1 -OutDir out/msix-test -TestCertificate
+          Copy-Item packaging/Install-TestPackage.ps1 out/msix-test/
+          Remove-Item out/msix-test/layout-* -Recurse
+
+      - name: Store package for upload (identity from Partner Center)
+        if: ${{ vars.STORE_IDENTITY_NAME != '' }}
+        shell: pwsh
+        run: |
+          ./packaging/build-msix.ps1 -OutDir out/msix-store `
+            -IdentityName "${{ vars.STORE_IDENTITY_NAME }}" `
+            -Publisher "${{ vars.STORE_PUBLISHER }}" `
+            -PublisherDisplayName "${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DisplayToggle-store-test-package
+          path: |
+            windows/out/msix-test/*.msixbundle
+            windows/out/msix-test/*.cer
+            windows/out/msix-test/*.ps1
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ vars.STORE_IDENTITY_NAME != '' }}
+        with:
+          name: DisplayToggle-store-upload
+          path: windows/out/msix-store/*.msixbundle
+
       - uses: actions/upload-artifact@v4
         with:
           name: DisplayToggle-windows-x64
