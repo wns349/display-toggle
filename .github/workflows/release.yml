@@ -24,10 +24,14 @@ jobs:
           scripts/build-app.sh
           mkdir -p dmg && cp -R build/DisplayToggle.app dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname "Display Toggle" -srcfolder dmg -ov -format UDZO "build/DisplayToggle-$VERSION-macOS.dmg"
+          # The same app as a plain .zip, for people who'd rather not open a disk image.
+          ditto -c -k --keepParent build/DisplayToggle.app "build/DisplayToggle-$VERSION-macOS.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: macos/build/*.dmg
+          path: |
+            macos/build/*.dmg
+            macos/build/*.zip
 
   windows:
     runs-on: windows-latest
