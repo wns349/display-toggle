@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           ./packaging/build-msix.ps1 -OutDir out/msix-test -TestCertificate
-          Copy-Item packaging/Install-TestPackage.ps1 out/msix-test/
+          Copy-Item packaging/Install-TestPackage.ps1, packaging/Install.cmd out/msix-test/
           Remove-Item out/msix-test/layout-* -Recurse
 
       - name: Store package for upload (identity from Partner Center)
@@ -72,6 +72,7 @@ jobs:
             windows/out/msix-test/*.msixbundle
             windows/out/msix-test/*.cer
             windows/out/msix-test/*.ps1
+            windows/out/msix-test/*.cmd
 
       - uses: actions/upload-artifact@v4
         if: ${{ vars.STORE_IDENTITY_NAME != '' }}

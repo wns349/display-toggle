@@ -1,5 +1,5 @@
 # Installs the self-signed test build of the Store package on this PC.
-# Right-click > Run with PowerShell (it asks for admin once, to trust the test certificate).
+# Double-click Install.cmd next to it (it asks for admin once, to trust the test certificate).
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {

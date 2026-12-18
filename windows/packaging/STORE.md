@@ -10,14 +10,14 @@ The Store version is an MSIX package. Microsoft signs it, so Windows installs it
 | `AppxManifest.xml` | Package manifest template (name, icons, launch-at-login startup task) |
 | `Assets/` | Store and Start menu icons, made from the app icon |
 | `build-msix.ps1` | Builds `DisplayToggle_<version>.msixbundle` (x64 + ARM64) |
-| `Install-TestPackage.ps1` | Installs the self-signed test build on a PC |
+| `Install.cmd`, `Install-TestPackage.ps1` | Install the self-signed test build on a PC (double-click `Install.cmd`) |
 
 CI builds a self-signed test bundle on every push (artifact **DisplayToggle-store-test-package**).
 
 ## Try the Store version before submitting
 
 1. Download the **DisplayToggle-store-test-package** artifact from the latest Windows run and unzip it.
-2. Right-click `Install-TestPackage.ps1` > **Run with PowerShell** and accept the admin prompt
+2. Double-click `Install.cmd` and accept the admin prompt
    (it trusts the test certificate, then installs).
 3. Open **Display Toggle** from the Start menu. Check the tray panel, a shortcut, and that
    **Launch at login** turns on (it also appears in Task Manager > Startup apps).
