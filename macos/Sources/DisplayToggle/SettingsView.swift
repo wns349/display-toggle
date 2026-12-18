@@ -97,12 +97,10 @@ final class RecorderSession: ObservableObject {
         }
         if event.isARepeat { return true }
         let sc = Shortcut(event: event)
-        if sc.modifiers == 0 {
-            switch Int(event.keyCode) {
-            case kVK_Escape: message = nil; cancel(); return true
-            case kVK_Delete, kVK_ForwardDelete: message = nil; center.set(nil, for: action); cancel(); return true
-            default: break
-            }
+        switch ShortcutRules.recorderKey(sc) {
+        case .cancel: message = nil; cancel(); return true
+        case .clear: message = nil; center.set(nil, for: action); cancel(); return true
+        case .combo: break
         }
         if let problem = center.problem(with: sc, for: action) {
             message = "\(sc.displayString): \(problem.message)" // keep recording so another combo can be tried

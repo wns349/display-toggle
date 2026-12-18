@@ -39,21 +39,36 @@ macOS has no public API for disabling a connected display. Display Toggle uses `
 
 Shortcuts use Carbon `RegisterEventHotKey`, so no Accessibility permission is needed.
 
-To set one, click the field in Settings and press the combination; the keys you hold show as you press them. A shortcut needs ⌘, ⌃ or ⌥ (F-keys can be used alone). The recorder refuses, with a short note, combinations that are already used by another Display Toggle shortcut, by macOS (System Settings › Keyboard › Keyboard Shortcuts), by another app that registered it as a global hotkey, or that are common app shortcuts such as ⌘Q or ⌘C. Some apps claim keys in ways that can't be detected (menu shortcuts inside an app, or tools that watch the keyboard directly); if a shortcut does nothing, pick another. Run the recorder's rule checks with `scripts/test-shortcuts.sh`.
+To set one, click the field in Settings and press the combination; the keys you hold show as you press them. A shortcut needs ⌘, ⌃ or ⌥ (F-keys can be used alone). The recorder refuses, with a short note, combinations that are already used by another Display Toggle shortcut, by macOS (System Settings › Keyboard › Keyboard Shortcuts), by another app that registered it as a global hotkey, or that are common app shortcuts such as ⌘Q or ⌘C. Some apps claim keys in ways that can't be detected (menu shortcuts inside an app, or tools that watch the keyboard directly); if a shortcut does nothing, pick another.
+
+## Tests
+
+```bash
+scripts/test.sh              # unit tests: display keys, nicknames, last-display guard, display order,
+                             # shortcut rules and recorder keys (no displays touched, no permissions)
+scripts/test-shortcuts.sh    # live checks: macOS's shortcut list and real hotkey registration
+scripts/test-last-display.sh # real displays: two quick turn-offs leave one on (about 2 s, then all back on)
+```
+
+The unit tests are a plain executable because Command Line Tools have no XCTest. CI runs them and builds the app on every change.
 
 ## Project layout
 
 ```
 Sources/DisplayToggle/
-  DisplayToggleApp.swift   menu bar app and menu
+  DisplayToggleApp.swift   menu bar app and panel; one copy at a time
   DisplayManager.swift     enumerate displays, turn them on/off, nicknames
-  DisplayKeys.swift        stable display keys, nickname rules (tested by scripts/test-display-keys.sh)
+  Display.swift            a display as the UI shows it, and the row order
+  DisplayKeys.swift        stable display keys, nickname rules
+  LastDisplayGuard.swift   never turn off the last display, even with quick repeated shortcuts
   HotKeys.swift            global shortcuts
-  ShortcutRules.swift      which shortcuts are allowed (tested by scripts/test-shortcuts.sh)
+  HotKeyAction.swift       what a shortcut does, as saved in preferences
+  ShortcutRules.swift      which shortcuts are allowed, and what Esc/Delete do while recording
   SettingsView.swift       settings window and shortcut recorder
+Tests/Unit/                unit tests (scripts/test.sh)
+Tests/ShortcutRules/       live-system shortcut checks (scripts/test-shortcuts.sh)
+Tests/LastDisplay/         real-display guard check (scripts/test-last-display.sh)
 scripts/build-app.sh       builds build/DisplayToggle.app
-scripts/install.sh         builds and installs to /Applications
-scripts/make-icon.swift    draws Resources/AppIcon-1024.png
 spike/                     original command-line feasibility test
 ```
 

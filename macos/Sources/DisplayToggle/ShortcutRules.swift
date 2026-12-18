@@ -101,6 +101,37 @@ enum ShortcutRules {
         return nil
     }
 
+    /// Why `sc` can't be used for the action `actionID`, or nil if it can. Checks, in order: the
+    /// basic rules, the action's own current shortcut (always fine), this app's other shortcuts,
+    /// macOS's shortcuts, then whether another app holds it. The last two are passed in, so this
+    /// can be tested without touching the system.
+    static func problem(_ sc: Shortcut, forActionID actionID: String, existing: [String: Shortcut],
+                        nameFor: (String) -> String,
+                        systemHotKeys: () -> [(keyCode: UInt32, modifiers: UInt32)],
+                        canRegister: (Shortcut) -> Bool) -> ShortcutProblem? {
+        if let p = basicProblem(sc) { return p }
+        if let current = existing[actionID], current.sameCombo(as: sc) { return nil }
+        if let other = existing.filter({ $0.key != actionID && $0.value.sameCombo(as: sc) }).keys.sorted().first {
+            return .usedByAction(nameFor(other))
+        }
+        if matchesSystemHotKey(sc, in: systemHotKeys()) { return .usedByMacOS }
+        if !canRegister(sc) { return .usedByOtherApp }
+        return nil
+    }
+
+    /// What a key pressed while recording means. Esc and Delete only count without modifiers,
+    /// so ⌥⌫ and the like can still be recorded.
+    enum RecorderKey: Equatable { case cancel, clear, combo }
+
+    static func recorderKey(_ sc: Shortcut) -> RecorderKey {
+        guard sc.modifiers == 0 else { return .combo }
+        switch Int(sc.keyCode) {
+        case kVK_Escape: return .cancel
+        case kVK_Delete, kVK_ForwardDelete: return .clear
+        default: return .combo
+        }
+    }
+
     /// Whether `sc` matches one of the given system hotkeys (key code, Carbon modifiers).
     static func matchesSystemHotKey(_ sc: Shortcut, in hotKeys: [(keyCode: UInt32, modifiers: UInt32)]) -> Bool {
         hotKeys.contains { $0.keyCode == sc.keyCode && $0.modifiers & modifierMask == sc.modifiers }

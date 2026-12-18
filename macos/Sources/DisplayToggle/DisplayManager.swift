@@ -2,36 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// One display that macOS currently sees as connected ("online").
-struct Display: Identifiable, Equatable {
-    let id: CGDirectDisplayID
-    /// Stable across reboots and replugs: vendor-model-serial, plus macOS's display UUID
-    /// for a second identical monitor (see DisplayKeys.assign).
-    let key: String
-    /// The name macOS gives the monitor (its model).
-    let name: String
-    /// The user's own name for it, if they gave one.
-    let nickname: String?
-    let isBuiltin: Bool
-    let isActive: Bool
-    let width: Int
-    let height: Int
-
-    /// Model name, marked "(built-in)" unless macOS already says so.
-    var modelName: String {
-        isBuiltin && !name.localizedCaseInsensitiveContains("built-in") ? name + " (built-in)" : name
-    }
-
-    /// What to call the display everywhere: the nickname, else the model name.
-    var displayName: String { nickname ?? modelName }
-
-    var resolution: String { "\(String(width))×\(String(height))" }
-
-    var label: String {
-        isActive ? "\(displayName) — \(resolution)" : "\(displayName) — off"
-    }
-}
-
 /// Disables/enables displays through the private `CGSConfigureDisplayEnabled` call.
 ///
 /// Changes are applied with `.forSession` scope, so a logout, reboot or replug
@@ -50,9 +20,8 @@ final class DisplayManager: ObservableObject {
     /// Display key -> nickname.
     @Published private(set) var nicknames: [String: String] = [:]
     private var refreshPending = false
-    /// Displays just turned off that macOS may still list as active for a moment.
-    /// Counted as off, so two quick shortcuts can't turn off both of the last two displays.
-    private var turningOff: [CGDirectDisplayID: Date] = [:]
+    /// Counts displays just turned off as off, so two quick shortcuts can't turn off the last two.
+    private var lastDisplayGuard = LastDisplayGuard<CGDirectDisplayID>()
 
     var isSupported: Bool { configureEnabled != nil }
 
@@ -154,12 +123,8 @@ final class DisplayManager: ObservableObject {
             ))
         }
         UserDefaults.standard.set(names, forKey: namesKey)
-        // Built-in first, then by model name (not nickname, so renaming doesn't move rows).
-        result.sort { ($0.isBuiltin ? 0 : 1, $0.name, $0.key) < ($1.isBuiltin ? 0 : 1, $1.name, $1.key) }
-        let now = Date()
-        turningOff = turningOff.filter { id, since in
-            active.contains(id) && now.timeIntervalSince(since) < 5
-        }
+        result = Display.sorted(result)
+        lastDisplayGuard.prune(active: active)
         if result != displays { displays = result }
         HotKeyCenter.shared.knownDisplaysChanged(result)
     }
@@ -181,8 +146,7 @@ final class DisplayManager: ObservableObject {
 
     /// Whether this display may be turned off right now (never leave zero active displays).
     func canDisable(_ d: Display) -> Bool {
-        d.isActive && turningOff[d.id] == nil
-            && displays.contains { $0.isActive && $0.id != d.id && turningOff[$0.id] == nil }
+        lastDisplayGuard.canDisable(d.id, active: displays.filter(\.isActive).map(\.id))
     }
 
     @discardableResult
@@ -205,7 +169,7 @@ final class DisplayManager: ObservableObject {
             return false
         }
         let ok = CGCompleteDisplayConfiguration(config, .forSession) == .success
-        if ok { turningOff[id] = enabled ? nil : Date() }
+        if ok { if enabled { lastDisplayGuard.markOn(id) } else { lastDisplayGuard.markTurningOff(id) } }
         lastError = ok ? nil : "Could not apply the display change."
         scheduleRefresh()
         return ok

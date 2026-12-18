@@ -1,0 +1,31 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["macos/**", ".github/workflows/macos.yml"]
+  pull_request:
+    paths: ["macos/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unit tests
+        run: scripts/test.sh
+
+      - name: Compile (shows any errors)
+        run: swift build -c release
+
+      - name: Build the app (universal)
+        run: scripts/build-app.sh
+
+      - name: Shortcut checks against the live system
+        continue-on-error: true # a CI runner's login session may not allow global hotkeys
+        run: scripts/test-shortcuts.sh
