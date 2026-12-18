@@ -1,4 +1,5 @@
-// Checks for ShortcutRules. Run with scripts/test-shortcuts.sh (Command Line Tools have no XCTest).
+// Live-system checks for ShortcutRules: macOS's own shortcut list and real hotkey registration,
+// including one held by another process. Run with scripts/test-shortcuts.sh. The pure rules are in Tests/Unit.
 import Carbon.HIToolbox
 import Foundation
 
@@ -19,34 +20,6 @@ if CommandLine.arguments.dropFirst().first == "hold" {
     print(s == noErr ? "held" : "hold failed \(s)"); fflush(stdout)
     sleep(30); exit(0)
 }
-
-// Modifiers
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_A, 0, "A")) == .needsModifier, "A alone needs a modifier")
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_A, shift, "A")) == .needsModifier, "⇧A: Shift alone is not enough")
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_A, opt, "A")) == nil, "⌥A is fine")
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_A, ctrl | shift, "A")) == nil, "⌃⇧A is fine")
-check(ShortcutRules.basicProblem(sc(kVK_F5, 0, "F5")) == nil, "F5 alone is fine")
-check(ShortcutRules.basicProblem(sc(kVK_F13, shift, "F13")) == nil, "⇧F13 is fine")
-check(ShortcutRules.basicProblem(sc(kVK_Space, 0, "Space")) == .needsModifier, "Space alone needs a modifier")
-
-// Reserved app shortcuts
-for (k, l) in [(kVK_ANSI_Q, "Q"), (kVK_ANSI_W, "W"), (kVK_ANSI_C, "C"), (kVK_ANSI_M, "M"), (kVK_ANSI_Comma, ",")] {
-    check(ShortcutRules.basicProblem(sc(k, cmd, l)) == .reservedByApps, "⌘\(l) is reserved")
-}
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_Q, cmd | opt, "Q")) == nil, "⌥⌘Q is fine")
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_Q, cmd | ctrl, "Q")) == nil, "⌃⌘Q passes the basic rules")
-check(ShortcutRules.basicProblem(sc(kVK_ANSI_J, cmd, "J")) == nil, "⌘J is not on the reserved list")
-
-// Modifier mask and display
-check(Shortcut(keyCode: 0, modifiers: cmd | 0x20000, keyLabel: "A").modifiers == cmd, "fn/other bits are dropped")
-check(sc(kVK_ANSI_D, ctrl | opt | shift | cmd, "D").displayString == "⌃⌥⇧⌘D", "symbols in macOS order")
-check(sc(kVK_ANSI_D, opt, "D").sameCombo(as: sc(kVK_ANSI_D, opt, "d")), "sameCombo ignores the label")
-
-// System hotkeys (synthetic list; CopySymbolicHotKeys reports extra bits such as 0x20000 on arrows)
-let system: [(keyCode: UInt32, modifiers: UInt32)] = [(UInt32(kVK_Space), cmd), (UInt32(kVK_UpArrow), ctrl | 0x20000)]
-check(ShortcutRules.matchesSystemHotKey(sc(kVK_Space, cmd, "Space"), in: system), "⌘Space matches a system hotkey")
-check(ShortcutRules.matchesSystemHotKey(sc(kVK_UpArrow, ctrl, "↑"), in: system), "⌃↑ matches despite the fn bit")
-check(!ShortcutRules.matchesSystemHotKey(sc(kVK_Space, cmd | opt, "Space"), in: system), "⌥⌘Space does not match ⌘Space")
 
 // Live system list
 let live = ShortcutRules.systemHotKeys()

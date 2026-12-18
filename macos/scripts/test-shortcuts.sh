@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the shortcut-rule checks in Tests/ (plain swiftc: Command Line Tools have no XCTest).
+# Live-system shortcut checks: macOS shortcut list and hotkey registration (no permissions needed).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build

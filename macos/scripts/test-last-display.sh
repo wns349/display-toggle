@@ -3,5 +3,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
-swiftc -O Sources/DisplayToggle/{DisplayManager,DisplayKeys,HotKeys,ShortcutRules}.swift Tests/LastDisplay/main.swift -o build/last-display-test
+swiftc -O Sources/DisplayToggle/{DisplayManager,Display,DisplayKeys,LastDisplayGuard,HotKeys,HotKeyAction,ShortcutRules}.swift Tests/LastDisplay/main.swift -o build/last-display-test
 build/last-display-test

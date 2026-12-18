@@ -1,22 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// What a shortcut does.
-enum HotKeyAction: Hashable {
-    case toggle(displayKey: String)
-
-    var id: String {
-        switch self {
-        case .toggle(let key): return "toggle:\(key)"
-        }
-    }
-
-    init?(id: String) {
-        if id.hasPrefix("toggle:") { self = .toggle(displayKey: String(id.dropFirst(7))) }
-        else { return nil }
-    }
-}
-
 /// Registers global hotkeys with Carbon's RegisterEventHotKey (no Accessibility permission needed).
 final class HotKeyCenter: ObservableObject {
     static let shared = HotKeyCenter()
@@ -37,8 +21,7 @@ final class HotKeyCenter: ObservableObject {
     private init() {
         if let data = UserDefaults.standard.data(forKey: storageKey),
            let saved = try? JSONDecoder().decode([String: Shortcut].self, from: data) {
-            // Drop actions that no longer exist (such as the old "enable all displays" shortcut).
-            shortcuts = saved.filter { HotKeyAction(id: $0.key) != nil }
+            shortcuts = HotKeyAction.known(saved)
             if shortcuts.count != saved.count { save() }
         }
         knownDisplays = UserDefaults.standard.dictionary(forKey: knownKey) as? [String: String] ?? [:]
@@ -67,14 +50,10 @@ final class HotKeyCenter: ObservableObject {
     /// Why `shortcut` can't be used for `action`, or nil if it can. Call while recording
     /// (hotkeys suspended), so this app's own registrations don't count as another app's.
     func problem(with shortcut: Shortcut, for action: HotKeyAction) -> ShortcutProblem? {
-        if let p = ShortcutRules.basicProblem(shortcut) { return p }
-        if let current = shortcuts[action.id], current.sameCombo(as: shortcut) { return nil }
-        if let (otherID, _) = shortcuts.first(where: { $0.key != action.id && $0.value.sameCombo(as: shortcut) }) {
-            return .usedByAction(name(forActionID: otherID))
-        }
-        if ShortcutRules.matchesSystemHotKey(shortcut, in: ShortcutRules.systemHotKeys()) { return .usedByMacOS }
-        if ShortcutRules.tryRegister(shortcut) != noErr { return .usedByOtherApp }
-        return nil
+        ShortcutRules.problem(shortcut, forActionID: action.id, existing: shortcuts,
+                              nameFor: name(forActionID:),
+                              systemHotKeys: ShortcutRules.systemHotKeys,
+                              canRegister: { ShortcutRules.tryRegister($0) == noErr })
     }
 
     func set(_ shortcut: Shortcut?, for action: HotKeyAction) {
