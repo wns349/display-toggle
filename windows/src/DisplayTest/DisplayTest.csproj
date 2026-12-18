@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Command-line check that turning a display off and on works on this PC (like the macOS spike). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <AssemblyName>displaytest</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\DisplayToggle.Core\DisplayToggle.Core.csproj" />
+    <ProjectReference Include="..\DisplayToggle.Platform\DisplayToggle.Platform.csproj" />
+  </ItemGroup>
+</Project>
