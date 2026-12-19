@@ -13,7 +13,7 @@ Turn an external monitor **off as if it were unplugged**, without touching the c
 | macOS 13+ (Intel and Apple Silicon) | Available | [`macos/`](macos/) |
 | Windows 10/11 (x64 and Arm64) | Available | [`windows/`](windows/) |
 
-**Download:** Windows from the [Microsoft Store](https://apps.microsoft.com/detail/9p807n5xrtsq); Mac (`.dmg`) or a plain Windows `.exe` from the [latest release](https://github.com/wns349/display-toggle/releases/latest). See [macos/README.md](macos/README.md) and [windows/README.md](windows/README.md) for details and build steps.
+**Download:** Windows from the [Microsoft Store](https://apps.microsoft.com/detail/9p807n5xrtsq); Mac (`.dmg`) or a plain Windows `.exe` from the [latest release](https://github.com/wns349/display-toggle/releases/latest). The Mac app isn't notarized by Apple, so macOS asks you to allow it once: see [first launch](macos/README.md#first-launch-apple-could-not-verify). See [macos/README.md](macos/README.md) and [windows/README.md](windows/README.md) for details and build steps.
 
 ### Windows
 
