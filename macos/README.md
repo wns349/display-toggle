@@ -18,7 +18,23 @@ A small, free macOS menu bar app that turns an external monitor **off as if it w
 
 ## Install
 
-Build it yourself (only the Xcode Command Line Tools are needed, not Xcode):
+**Download:** get `DisplayToggle-…-macOS.dmg` from the [latest release](https://github.com/wns349/display-toggle/releases/latest), open it, and drag **Display Toggle** into Applications. Nothing else is installed; to remove it, drag it to the Trash.
+
+### First launch: "Apple could not verify…"
+
+The app is free and open source but not notarized by Apple (that needs a paid Apple Developer account), so macOS blocks it the first time you open it. To allow it, once:
+
+1. Open **Display Toggle** from Applications. When the warning appears, click **Done** (not Move to Trash).
+2. Open **System Settings › Privacy & Security** and scroll down to **Security**. Next to "Display Toggle was blocked…", click **Open Anyway**.
+3. Confirm with your password or Touch ID, then click **Open Anyway** again.
+
+On macOS 14 and earlier you can instead right-click (Control-click) the app in Applications, choose **Open**, then **Open** again. (macOS 15 removed that shortcut, so use the steps above.)
+
+After that it opens normally. Once it's running, open the app again (from Finder, Launchpad or Spotlight) to show Settings.
+
+### Or build it yourself
+
+Only the Xcode Command Line Tools are needed, not Xcode:
 
 ```bash
 xcode-select --install   # if you don't have the tools yet
@@ -27,9 +43,7 @@ cd display-toggle/macos
 ./scripts/install.sh      # builds, copies to /Applications, and opens it
 ```
 
-`scripts/install.sh` also updates an existing copy. To only build, run `./scripts/build-app.sh`; the app lands in `build/DisplayToggle.app`.
-
-The app is ad-hoc signed, not notarized. If macOS blocks it the first time, right-click the app, choose **Open**, then confirm. Once it's running, open the app again (from Finder, Launchpad or Spotlight) to show Settings.
+`scripts/install.sh` also updates an existing copy. To only build, run `./scripts/build-app.sh`; the app lands in `build/DisplayToggle.app`. An app you build yourself isn't blocked by the warning above.
 
 ## How it works
 

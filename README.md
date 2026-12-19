@@ -11,11 +11,11 @@ Turn an external monitor **off as if it were unplugged**, without touching the c
 | Platform | Status | Folder |
 | --- | --- | --- |
 | macOS 13+ (Intel and Apple Silicon) | Available | [`macos/`](macos/) |
-| Windows 10/11 (x64 and Arm64) | Preview | [`windows/`](windows/) |
+| Windows 10/11 (x64 and Arm64) | Available | [`windows/`](windows/) |
 
-**Download:** get the Mac `.dmg` or the Windows `.exe` from the [latest release](https://github.com/wns349/display-toggle/releases/latest). See [macos/README.md](macos/README.md) and [windows/README.md](windows/README.md) for details and build steps.
+**Download:** Windows from the [Microsoft Store](https://apps.microsoft.com/detail/9p807n5xrtsq); Mac (`.dmg`) or a plain Windows `.exe` from the [latest release](https://github.com/wns349/display-toggle/releases/latest). The Mac app isn't notarized by Apple, so macOS asks you to allow it once: see [first launch](macos/README.md#first-launch-apple-could-not-verify). See [macos/README.md](macos/README.md) and [windows/README.md](windows/README.md) for details and build steps.
 
-### Windows (preview)
+### Windows
 
 Windows does this with a public API (`SetDisplayConfig`), so it's a separate small tray app with the same features. It has been tested in a virtual machine; reports from anyone with a Windows PC and two real screens are welcome.
 
