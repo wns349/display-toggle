@@ -1,4 +1,4 @@
-# Display Toggle for Windows (preview)
+# Display Toggle for Windows
 
 A small, free tray app that turns a monitor **off as if it were unplugged**, without touching the cable,
 and back on with one click or a keyboard shortcut. Same features as the [macOS version](../macos/):
@@ -16,18 +16,21 @@ and back on with one click or a keyboard shortcut. Same features as the [macOS v
 
 Light and dark mode follow Windows. Windows 10 and 11, x64 and Arm64. No admin rights needed.
 
-> **Status:** preview. Tested automatically (unit tests, and a start-up check on a Windows build machine),
-> and to be checked by hand in a Windows VM with two virtual monitors. Real monitors haven't been tried yet.
+> **Status:** available on the [Microsoft Store](https://apps.microsoft.com/detail/9p807n5xrtsq). Tested automatically (unit tests, and a
+> start-up check on a Windows build machine) and by hand in a Windows VM with virtual monitors.
 
 ## Install
 
-Download `DisplayToggle-windows-x64` (or `-arm64`) from the latest successful
-[Windows build](https://github.com/wns349/display-toggle/actions/workflows/windows.yml) (you need to be
-signed in to GitHub), unzip it, and run `DisplayToggle.exe`. Each `.exe` is self-contained: no .NET
-install needed. Windows SmartScreen may warn because the app isn't signed: choose **More info → Run anyway**.
+**Recommended:** get it from the [Microsoft Store](https://apps.microsoft.com/detail/9p807n5xrtsq). It installs without warnings, updates
+itself, and **Launch at login** appears in Task Manager › Startup apps.
 
-Opening the app again while it's running shows Settings. Put the `.exe` somewhere permanent before
-turning on **Launch at login**.
+**Or** download `DisplayToggle-…-Windows-x64.exe` (or `-arm64` for Windows on Arm) from the
+[latest release](https://github.com/wns349/display-toggle/releases/latest) and run it. Each `.exe` is
+self-contained: no installer, no .NET install needed. Windows SmartScreen may warn because the file isn't
+signed: choose **More info → Run anyway**. Put the `.exe` somewhere permanent before turning on
+**Launch at login**.
+
+Opening the app again while it's running shows Settings.
 
 ## How it works
 
