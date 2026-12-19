@@ -4,6 +4,7 @@ import Foundation
 displayKeysTests()
 nicknameTests()
 lastDisplayGuardTests()
+sleepRestoreTests()
 displayTests()
 shortcutTests()
 shortcutRulesTests()
