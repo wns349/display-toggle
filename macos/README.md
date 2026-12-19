@@ -61,6 +61,7 @@ Sources/DisplayToggle/
   Display.swift            a display as the UI shows it, and the row order
   DisplayKeys.swift        stable display keys, nickname rules
   LastDisplayGuard.swift   never turn off the last display, even with quick repeated shortcuts
+  SleepRestore.swift       turn our displays back on before sleep and off again after waking
   HotKeys.swift            global shortcuts
   HotKeyAction.swift       what a shortcut does, as saved in preferences
   ShortcutRules.swift      which shortcuts are allowed, and what Esc/Delete do while recording

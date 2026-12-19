@@ -40,7 +40,47 @@ final class DisplayManager: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.scheduleRefresh() }
+        let workspace = NSWorkspace.shared.notificationCenter
+        // A display asleep while turned off can stay black after waking: turn ours back on first.
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.prepareForSleep() }
+        }
+        // After waking, macOS brings displays back one by one and doesn't always report each
+        // change. Look again a few times as they settle, and turn ours off again once they're back.
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refreshAfterWake() }
+        }
     }
+
+    /// Displays this app turned off (by key), so only those are turned back on around sleep.
+    private var turnedOffKeys: Set<String> = []
+    private var sleepRestore = SleepRestore()
+
+    private func prepareForSleep() {
+        refresh()
+        let off = turnedOffKeys.filter { key in displays.contains { $0.key == key && !$0.isActive } }
+        guard !off.isEmpty else { return }
+        sleepRestore.willSleep(turnedOff: off)
+        for d in displays where off.contains(d.key) { apply(d.id, enabled: true) }
+    }
+
+    /// Refreshes now and again over the next few seconds, while displays reconnect after waking.
+    private func refreshAfterWake() {
+        sleepRestore.didWake()
+        for delay in Self.wakeRefreshDelays {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                self.refresh()
+                let active = Set(self.displays.filter(\.isActive).map(\.key))
+                for key in self.sleepRestore.due(active: active) {
+                    if let d = self.displays.first(where: { $0.key == key }) { self.setEnabled(d.id, false) }
+                }
+            }
+        }
+    }
+
+    static let wakeRefreshDelays: [TimeInterval] = [0, 1, 3, 6, 10, 15]
 
     private static func loadConfigureEnabled() -> ConfigureEnabledFn? {
         let paths = [
@@ -149,9 +189,10 @@ final class DisplayManager: ObservableObject {
         lastDisplayGuard.canDisable(d.id, active: displays.filter(\.isActive).map(\.id))
     }
 
+    /// Turns a display on or off at the user's request (panel, shortcut, Settings).
     @discardableResult
     func setEnabled(_ id: CGDirectDisplayID, _ enabled: Bool) -> Bool {
-        guard let fn = configureEnabled else {
+        guard configureEnabled != nil else {
             lastError = "This macOS version does not offer the display on/off call."
             return false
         }
@@ -160,6 +201,18 @@ final class DisplayManager: ObservableObject {
             NSSound.beep()
             return false
         }
+        let ok = apply(id, enabled: enabled)
+        if ok, let key = displays.first(where: { $0.id == id })?.key {
+            if enabled { turnedOffKeys.remove(key) } else { turnedOffKeys.insert(key) }
+            sleepRestore.forget(key)
+        }
+        return ok
+    }
+
+    /// The display change itself, for the session only (a logout, restart or replug undoes it).
+    @discardableResult
+    private func apply(_ id: CGDirectDisplayID, enabled: Bool) -> Bool {
+        guard let fn = configureEnabled else { return false }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else { return false }
         let err = fn(config, id, enabled)
