@@ -21,9 +21,9 @@ jobs:
       run:
         working-directory: windows
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
 
@@ -70,7 +70,7 @@ jobs:
             -Publisher $env:STORE_PUBLISHER `
             -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DisplayToggle-store-test-package
           path: |
@@ -79,17 +79,17 @@ jobs:
             windows/out/msix-test/*.ps1
             windows/out/msix-test/*.cmd
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DisplayToggle-store-upload
           path: windows/out/msix-store/*.msixbundle
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DisplayToggle-windows-x64
           path: windows/out/win-x64/*.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: DisplayToggle-windows-arm64
           path: windows/out/win-arm64/*.exe

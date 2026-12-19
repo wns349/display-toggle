@@ -18,7 +18,7 @@ jobs:
       run:
         working-directory: macos
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Unit tests
         run: scripts/test.sh
       - name: Build the app and the disk image
@@ -27,7 +27,7 @@ jobs:
           scripts/build-app.sh
           mkdir -p dmg && cp -R build/DisplayToggle.app dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname "Display Toggle" -srcfolder dmg -ov -format UDZO "build/DisplayToggle-$VERSION-macOS.dmg"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: macos/build/*.dmg
@@ -38,8 +38,8 @@ jobs:
       run:
         working-directory: windows
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
       - name: Unit tests
@@ -56,7 +56,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             Copy-Item "out/$arch/DisplayToggle.exe" "out/release/DisplayToggle-$v-Windows-$arch.exe"
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: windows/out/release/*.exe
@@ -65,8 +65,8 @@ jobs:
     needs: [macos, windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: assets
           merge-multiple: true
