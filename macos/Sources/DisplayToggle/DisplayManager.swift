@@ -40,7 +40,23 @@ final class DisplayManager: ObservableObject {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.scheduleRefresh() }
+        // After sleep, screens waking or a return to this login session, macOS can bring displays
+        // back one by one, and doesn't always report each change. Look again a few times as they settle.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refreshAfterWake() }
+        }
     }
+
+    /// Refreshes now and again over the next few seconds, while displays reconnect after waking.
+    private func refreshAfterWake() {
+        for delay in Self.wakeRefreshDelays {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refresh() }
+        }
+    }
+
+    static let wakeRefreshDelays: [TimeInterval] = [0, 1, 3, 6]
 
     private static func loadConfigureEnabled() -> ConfigureEnabledFn? {
         let paths = [
