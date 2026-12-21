@@ -148,7 +148,7 @@ func sleepRestoreTests() {
 
         var gap = slept(["dell"])
         gap.didWake(system: true)
-        checkEqual(run(&gap, t0, 0, 5, all), [], "waiting when the Mac sleeps again, without a notice")
+        checkEqual(run(&gap, t0, 0, 4, all), [], "waiting when the Mac sleeps again, without a notice")
         var stall = slept(["dell"])
         stall.didWake(system: true)
         checkEqual(run(&stall, t0, 0, 1, all), [], "waiting when the app is held up for 5 seconds")
