@@ -14,10 +14,10 @@ internal sealed class App : ApplicationContext
 
     private readonly NotifyIcon _tray;
     private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 300 };
+    private readonly System.Windows.Forms.Timer _hotKeyTimer = new() { Interval = 30_000 };
     private readonly Control _invoker = new();
     private TrayPanel? _panel;
     private SettingsForm? _settings;
-    private bool _restored;
 
     public App()
     {
@@ -28,8 +28,11 @@ internal sealed class App : ApplicationContext
         HotKeys = new HotKeys(Store, key => Displays.Toggle(key));
 
         // A display left off by a crash or force-quit of an earlier run comes back now.
-        Displays.RestoreTurnedOff();
+        if (!Displays.RestoreTurnedOff()) RetryRestore();
         HotKeys.RegisterAll();
+        // Another app may hold one of our shortcuts at sign-in and let it go later.
+        _hotKeyTimer.Tick += (_, _) => HotKeys.RetryFailed();
+        _hotKeyTimer.Start();
         try { LaunchAtLogin.RefreshPath(); } catch { /* not important */ }
 
         _tray = new NotifyIcon { Visible = true };
@@ -44,6 +47,25 @@ internal sealed class App : ApplicationContext
         SystemEvents.SessionEnding += (_, _) => RestoreDisplays();
         Application.ApplicationExit += (_, _) => RestoreDisplays();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => RestoreDisplays();
+    }
+
+    /// <summary>Windows couldn't list the displays at launch: try again every 3 seconds for a minute.</summary>
+    private void RetryRestore()
+    {
+        var left = 20;
+        var timer = new System.Windows.Forms.Timer { Interval = 3000 };
+        timer.Tick += (_, _) =>
+        {
+            if (Displays.RestoreTurnedOff() || --left == 0) timer.Dispose();
+        };
+        timer.Start();
+    }
+
+    /// <summary>Forgets an unplugged display and lets go of its shortcut.</summary>
+    public void Forget(string key)
+    {
+        Displays.Forget(key);
+        HotKeys.RegisterAll();
     }
 
     private void RunOnUi(Action a)
@@ -78,6 +100,7 @@ internal sealed class App : ApplicationContext
         if (_panel is { IsDisposed: false, Visible: true }) { _panel.Close(); return; }
         // Clicking the tray icon while the panel is open first closes it (it loses focus); don't reopen it.
         if (DateTime.UtcNow - _panelClosedAt < TimeSpan.FromMilliseconds(300)) return;
+        Displays.ClearError();
         Displays.Refresh();
         _panel = new TrayPanel(this);
         _panel.FormClosed += (_, _) =>
@@ -93,6 +116,7 @@ internal sealed class App : ApplicationContext
     {
         if (_settings is null || _settings.IsDisposed)
         {
+            Displays.ClearError();
             Displays.Refresh();
             _settings = new SettingsForm(this);
             _settings.FormClosed += (_, _) => _settings = null;
@@ -103,11 +127,12 @@ internal sealed class App : ApplicationContext
         _settings.BringToFront();
     }
 
-    /// <summary>Never leave a monitor dark with no app around to turn it back on.</summary>
+    /// <summary>
+    /// Never leave a monitor dark with no app around to turn it back on. Safe to call again: a sign-out or
+    /// shutdown that restored them can still be cancelled, and then the app keeps running.
+    /// </summary>
     private void RestoreDisplays()
     {
-        if (_restored) return;
-        _restored = true;
         try { Displays.RestoreTurnedOff(); } catch { /* best effort while exiting */ }
     }
 
@@ -122,6 +147,8 @@ internal sealed class App : ApplicationContext
         RestoreDisplays();
         SystemEvents.DisplaySettingsChanged -= OnSystemDisplayChange;
         SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
+        _refreshTimer.Dispose();
+        _hotKeyTimer.Dispose();
         _tray.Visible = false;
         _tray.Dispose();
         HotKeys.Dispose();

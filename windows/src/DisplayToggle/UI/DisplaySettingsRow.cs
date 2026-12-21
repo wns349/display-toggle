@@ -32,7 +32,7 @@ internal sealed class DisplaySettingsRow : Control
 
         _name.CurrentNickname = () => _app.Displays.Nickname(Key);
         _name.Saved += text => _app.Displays.SetNickname(Key, text);
-        _forget.Click += (_, _) => _app.Displays.Forget(Key);
+        _forget.Click += (_, _) => _app.Forget(Key);
         _tip.SetToolTip(_forget, "Forget this display, its nickname and its shortcut");
         _forget.AccessibleName = "Forget display";
 

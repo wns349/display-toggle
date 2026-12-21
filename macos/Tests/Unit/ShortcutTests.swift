@@ -21,6 +21,10 @@ func shortcutTests() {
         checkEqual((try? JSONDecoder().decode([String: Shortcut].self, from: old))?["toggle:x"]?.displayString, "⌃⌥K",
                    "the stored format stays readable")
         check(Shortcut.functionKeys.count == 20, "F1 to F20 count as function keys")
+        checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_Q, typed: "ㅂ"), "Q", "Korean ㅂ is the Q key")
+        checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_C, typed: "С"), "C", "Russian С is the C key")
+        checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_Q, typed: "A"), "A", "a Latin layout's own letter is kept (French AZERTY)")
+        checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_Semicolon, typed: "Ö"), "Ö", "accented Latin letters are kept")
         checkEqual(Shortcut.specialKeys[kVK_Space], "Space", "Space has a readable label")
     }
 }
@@ -38,6 +42,8 @@ func shortcutRulesTests() {
             checkEqual(ShortcutRules.basicProblem(sc(k, cmd, l)), .reservedByApps, "⌘\(l) is reserved by apps")
         }
         checkEqual(ShortcutRules.basicProblem(sc(kVK_ANSI_Q, cmd, "q")), .reservedByApps, "reserved check ignores label case")
+        checkEqual(ShortcutRules.basicProblem(sc(kVK_ANSI_Q, cmd, "ㅂ")), .reservedByApps, "⌘ㅂ is ⌘Q")
+        checkEqual(ShortcutRules.basicProblem(sc(kVK_ANSI_C, cmd, "ㅊ")), .reservedByApps, "⌘ㅊ is ⌘C")
         checkEqual(ShortcutRules.basicProblem(sc(kVK_ANSI_Q, cmd | opt, "Q")), nil, "⌥⌘Q is fine")
         checkEqual(ShortcutRules.basicProblem(sc(kVK_ANSI_Q, cmd | shift, "Q")), nil, "⇧⌘Q passes the basic rules")
         checkEqual(ShortcutRules.basicProblem(sc(kVK_ANSI_J, cmd, "J")), nil, "⌘J isn't on the reserved list")

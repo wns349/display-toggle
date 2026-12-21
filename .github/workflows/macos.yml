@@ -24,6 +24,8 @@ jobs:
         run: swift build -c release
 
       - name: Build the app (universal)
+        env:
+          REQUIRE_UNIVERSAL: 1
         run: scripts/build-app.sh
 
       - name: Shortcut checks against the live system

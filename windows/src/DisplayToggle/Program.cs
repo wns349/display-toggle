@@ -1,3 +1,4 @@
+using DisplayToggle.Core;
 using DisplayToggle.UI;
 
 namespace DisplayToggle;
@@ -26,6 +27,7 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => ErrorLog.Write(e.Exception);
         Theme.Load();
+        var firstRun = !File.Exists(SettingsStore.DefaultPath()); // before App, which saves the file
         var app = new App();
 
         // Wait for "show Settings" requests from second launches on a pool thread, then hop to the UI thread.
@@ -34,7 +36,7 @@ internal static class Program
             (_, _) => ui.Post(_ => app.ShowSettings(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
         // First launch with nothing set up yet: open Settings so the user sees where the app went.
-        if (!File.Exists(app.Store.Path)) app.ShowSettings();
+        if (firstRun) app.ShowSettings();
 
         Application.Run(app);
         registration.Unregister(null);

@@ -12,6 +12,8 @@ namespace DisplayToggle;
 internal static class LaunchAtLogin
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    // Where Task Manager and Windows Settings keep "disabled" for Run entries: the first byte is odd.
+    private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string ValueName = "DisplayToggle";
     private const string StartupTaskId = "DisplayToggleStartup"; // must match packaging/AppxManifest.xml
 
@@ -49,7 +51,9 @@ internal static class LaunchAtLogin
     private static bool RunKeyIsSet()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue(ValueName) is string s && s.Length > 0;
+        if (key?.GetValue(ValueName) is not string { Length: > 0 }) return false;
+        using var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey);
+        return approved?.GetValue(ValueName) is not byte[] { Length: > 0 } state || (state[0] & 1) == 0;
     }
 
     private static void SetRunKey(bool on)
@@ -57,6 +61,9 @@ internal static class LaunchAtLogin
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
         if (on) key.SetValue(ValueName, Command);
         else key.DeleteValue(ValueName, throwOnMissingValue: false);
+        // Turning it on here also undoes "disabled" in Task Manager.
+        using var approved = Registry.CurrentUser.OpenSubKey(ApprovedKey, writable: true);
+        approved?.DeleteValue(ValueName, throwOnMissingValue: false);
     }
 
     private static StartupTask GetTask() => Run(() => StartupTask.GetAsync(StartupTaskId).AsTask());

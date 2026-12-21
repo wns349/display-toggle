@@ -18,11 +18,29 @@ struct Shortcut: Codable, Equatable {
     /// Builds a shortcut from a key event, whatever its modifiers (check it with ShortcutRules).
     init(event: NSEvent) {
         let label = Shortcut.specialKeys[Int(event.keyCode)]
-            ?? (event.charactersIgnoringModifiers ?? "?").uppercased()
+            ?? Shortcut.latinLabel(keyCode: Int(event.keyCode), typed: (event.charactersIgnoringModifiers ?? "?").uppercased())
         self.init(keyCode: UInt32(event.keyCode),
                   modifiers: Shortcut.carbonModifiers(event.modifierFlags),
                   keyLabel: label)
     }
+
+    /// The letter a key stands for in shortcuts. Korean, Russian and other non-Latin input sources type
+    /// their own letters, but ⌘ shortcuts still follow the Latin key, so ⌘ㅂ is ⌘Q. Latin letters,
+    /// accented ones included, are kept as typed.
+    static func latinLabel(keyCode: Int, typed: String) -> String {
+        guard let c = typed.unicodeScalars.first, c.value > 0x24F, let latin = ansiLetters[keyCode] else { return typed }
+        return latin
+    }
+
+    private static let ansiLetters: [Int: String] = [
+        kVK_ANSI_A: "A", kVK_ANSI_B: "B", kVK_ANSI_C: "C", kVK_ANSI_D: "D", kVK_ANSI_E: "E", kVK_ANSI_F: "F",
+        kVK_ANSI_G: "G", kVK_ANSI_H: "H", kVK_ANSI_I: "I", kVK_ANSI_J: "J", kVK_ANSI_K: "K", kVK_ANSI_L: "L",
+        kVK_ANSI_M: "M", kVK_ANSI_N: "N", kVK_ANSI_O: "O", kVK_ANSI_P: "P", kVK_ANSI_Q: "Q", kVK_ANSI_R: "R",
+        kVK_ANSI_S: "S", kVK_ANSI_T: "T", kVK_ANSI_U: "U", kVK_ANSI_V: "V", kVK_ANSI_W: "W", kVK_ANSI_X: "X",
+        kVK_ANSI_Y: "Y", kVK_ANSI_Z: "Z", kVK_ANSI_Comma: ",", kVK_ANSI_Period: ".", kVK_ANSI_Slash: "/",
+        kVK_ANSI_Semicolon: ";", kVK_ANSI_Quote: "'", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
+        kVK_ANSI_Grave: "`",
+    ]
 
     /// Same key and modifiers (the label is only for display).
     func sameCombo(as other: Shortcut) -> Bool {
@@ -95,7 +113,8 @@ enum ShortcutRules {
     static func basicProblem(_ sc: Shortcut) -> ShortcutProblem? {
         let isFunctionKey = Shortcut.functionKeys.contains(Int(sc.keyCode))
         if sc.modifiers & requiredMask == 0 && !isFunctionKey { return .needsModifier }
-        if sc.modifiers == UInt32(cmdKey) && reservedCommandKeys.contains(sc.keyLabel.uppercased()) {
+        let label = Shortcut.latinLabel(keyCode: Int(sc.keyCode), typed: sc.keyLabel.uppercased())
+        if sc.modifiers == UInt32(cmdKey) && reservedCommandKeys.contains(label) {
             return .reservedByApps
         }
         return nil

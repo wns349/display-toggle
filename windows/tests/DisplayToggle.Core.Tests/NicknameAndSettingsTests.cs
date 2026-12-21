@@ -57,6 +57,21 @@ public class NicknameAndSettingsTests
         Assert.Empty(s.Shortcuts);
         File.Delete(path);
     }
+
+    [Fact]
+    public void BrokenFileIsKeptWhenSaving()
+    {
+        var path = Path.GetTempFileName();
+        File.WriteAllText(path, "{ not json");
+        var store = new SettingsStore(path);
+        store.Load();
+        store.Save();
+        store.Save(); // only the first save moves it
+        Assert.Equal("{ not json", File.ReadAllText(store.UnreadablePath));
+        Assert.Empty(new SettingsStore(path).Load().Shortcuts);
+        File.Delete(path);
+        File.Delete(store.UnreadablePath);
+    }
 }
 
 public class DisplayNamesTests

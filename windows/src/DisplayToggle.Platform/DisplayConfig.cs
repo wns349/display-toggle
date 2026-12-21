@@ -18,6 +18,35 @@ public static class DisplayConfig
     /// <summary>The path and modes of displays this process turned off, to bring them back in the same spot.</summary>
     private static readonly Dictionary<string, (DISPLAYCONFIG_PATH_INFO Path, DISPLAYCONFIG_MODE_INFO? Source, DISPLAYCONFIG_MODE_INFO? Target)> Stash = new();
 
+    private sealed record Layout(DISPLAYCONFIG_PATH_INFO[] Paths, DISPLAYCONFIG_MODE_INFO[] Modes);
+
+    /// <summary>The whole layout from before displays were turned off.</summary>
+    private static readonly LayoutMemory<Layout> Memory = new();
+
+    /// <summary>Which displays are on, and where and how big each one is.</summary>
+    private static (List<string> On, string Signature) Describe(DISPLAYCONFIG_PATH_INFO[] active, DISPLAYCONFIG_MODE_INFO[] modes)
+    {
+        var parts = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var p in active)
+        {
+            var m = ModeAt(modes, p.sourceInfo.modeInfoIdx);
+            parts[KeyOf(p)] = m is { infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE } s
+                ? $"{s.sourceWidth}x{s.sourceHeight}@{s.sourcePositionX},{s.sourcePositionY}" : "?";
+        }
+        return (parts.Keys.ToList(), string.Join("|", parts.Select(kv => kv.Key + "=" + kv.Value)));
+    }
+
+    private static void RememberChange()
+    {
+        try
+        {
+            var (paths, modes) = Query(QDC_ONLY_ACTIVE_PATHS);
+            var (on, signature) = Describe(paths, modes);
+            Memory.Changed(on, signature);
+        }
+        catch (DisplayConfigException) { /* the change itself worked; the old layout just won't be reused */ }
+    }
+
     private static (DISPLAYCONFIG_PATH_INFO[] Paths, DISPLAYCONFIG_MODE_INFO[] Modes) Query(uint flags)
     {
         // The layout can change between the two calls; retry a few times when the buffer turns out too small.
@@ -114,11 +143,19 @@ public static class DisplayConfig
         var first = mine[0];
         Stash[key] = (first, ModeAt(modes, first.sourceInfo.modeInfoIdx), ModeAt(modes, first.targetInfo.modeInfoIdx));
 
+        var (on, signature) = Describe(paths, modes);
+        Memory.BeforeOff(on, signature, new Layout(paths, modes));
+
         var (newPaths, newModes) = Compact(keep, modes);
         Check(SetDisplayConfig((uint)newPaths.Length, newPaths, (uint)newModes.Length, newModes, ApplyFlags), "SetDisplayConfig");
+        RememberChange();
     }
 
-    /// <summary>Turns a monitor back on, in the same spot when this process turned it off.</summary>
+    /// <summary>
+    /// Turns a monitor back on. In order of preference: the whole layout from before this process turned
+    /// it off; the layout saved in Windows, when nothing else is off (after a crash, say); the monitor's
+    /// own old spot; wherever Windows puts it.
+    /// </summary>
     public static void Enable(string key)
     {
         var (paths, modes) = Query(QDC_ALL_PATHS);
@@ -127,6 +164,25 @@ public static class DisplayConfig
 
         var candidates = paths.Where(p => p.targetInfo.targetAvailable != 0 && KeyOf(p) == key).ToList();
         if (candidates.Count == 0) throw new InvalidOperationException("That display is not connected.");
+
+        var (on, signature) = Describe(active, modes);
+        var wanted = on.Append(key).ToHashSet();
+        if (Memory.For(wanted, signature) is { } before)
+        {
+            var (p, m) = Compact(before.Paths.Where(x => wanted.Contains(KeyOf(x))).ToArray(), before.Modes);
+            if (SetDisplayConfig((uint)p.Length, p, (uint)m.Length, m, ApplyFlags) == ERROR_SUCCESS && IsOn(key))
+            {
+                Stash.Remove(key);
+                RememberChange();
+                return;
+            }
+        }
+        else if (!Stash.ContainsKey(key) && paths.Where(p => p.targetInfo.targetAvailable != 0).All(p => wanted.Contains(KeyOf(p)))
+                 && SetDisplayConfig(0, null, 0, null, SDC_APPLY | SDC_USE_DATABASE_CURRENT) == ERROR_SUCCESS && IsOn(key))
+        {
+            RememberChange();
+            return;
+        }
 
         // A source (a "screen" of the graphics card) drives one monitor unless mirrored: pick a free one.
         var free = candidates.Where(c => !active.Any(a => SameSource(a, c))).ToList();
@@ -165,10 +221,12 @@ public static class DisplayConfig
             var (path, newModes) = attempt();
             var all = active.Append(path).ToArray();
             last = SetDisplayConfig((uint)all.Length, all, (uint)newModes.Length, newModes, ApplyFlags);
-            if (last == ERROR_SUCCESS) { Stash.Remove(key); return; }
+            if (last == ERROR_SUCCESS) { Stash.Remove(key); RememberChange(); return; }
         }
         throw new DisplayConfigException("SetDisplayConfig", last);
     }
+
+    private static bool IsOn(string key) => Query(QDC_ONLY_ACTIVE_PATHS).Paths.Any(p => KeyOf(p) == key);
 
     /// <summary>
     /// Sizes of the native structs as .NET lays them out, with the sizes Windows expects.

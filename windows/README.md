@@ -38,7 +38,8 @@ Windows has a public API for this: Display Toggle reads the layout with `QueryDi
 or re-adds one monitor's path with `SetDisplayConfig`, the same thing Windows Settings does for
 "Disconnect this display". It applies changes **without saving them to Windows' display database**, so
 a restart, sign-out or replug puts back the layout you set in Windows Settings. When it turns a display
-back on, it reuses the resolution and position the display had before.
+back on, it puts back the layout from before (positions, main display, mirroring), unless you rearranged
+your displays in between.
 
 Displays are identified by Windows' device path for the monitor on its connector, so two identical
 monitors keep separate shortcuts and nicknames. Moving a monitor to another port makes it a new display.
@@ -46,7 +47,7 @@ monitors keep separate shortcuts and nicknames. Moving a monitor to another port
 Shortcuts use `RegisterHotKey`. Some combos are taken in ways no app can detect (for example keys an app
 only handles while it's in front); if a shortcut does nothing, pick another.
 
-The Microsoft Store package is built from [`packaging/`](packaging/STORE.md). Settings are kept in `%APPDATA%\DisplayToggle\settings.json`; launch at login uses the per-user `Run` key. Unexpected errors are logged to `errors.log` in the same folder instead of closing the app.
+The Microsoft Store package is built from [`packaging/`](packaging/STORE.md). Settings are kept in `%APPDATA%\DisplayToggle\settings.json`; launch at login uses the per-user `Run` key. (The Store version keeps settings in its own private copy of that folder, and launches through its startup task.) If `settings.json` can't be read, it is kept as `settings.json.bad`. Unexpected errors are logged to `errors.log` in the same folder instead of closing the app.
 
 ## Build and test
 

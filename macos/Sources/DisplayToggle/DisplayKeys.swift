@@ -15,15 +15,16 @@ enum DisplayKeys {
     /// Stable keys for the displays connected now, in the same order.
     ///
     /// A display keeps its plain `base` key unless another display with the same base has been
-    /// seen at the same time. The first time that happens, the display with the lowest UUID keeps
-    /// the plain key (so settings saved before keep working for one of them) and is recorded in
+    /// seen at the same time. The first time that happens, the display that was connected alone
+    /// before (`seenAlone`), else the one with the lowest UUID, keeps the plain key, so settings
+    /// saved before stay with the monitor they were made for. It is recorded in
     /// `owners`; any other display with that base gets `base#UUID`, now and from then on, even when
     /// it is connected alone. Displays that never share a base are never touched.
-    static func assign(_ entries: [Entry], owners: inout [String: String]) -> [String] {
+    static func assign(_ entries: [Entry], owners: inout [String: String], seenAlone: [String: String] = [:]) -> [String] {
         let counts = Dictionary(grouping: entries, by: \.base).mapValues(\.count)
         for (base, n) in counts where n > 1 && owners[base] == nil {
             let uuids = entries.filter { $0.base == base }.compactMap(\.uuid).sorted()
-            if let first = uuids.first { owners[base] = first }
+            if let owner = uuids.first(where: { $0 == seenAlone[base] }) ?? uuids.first { owners[base] = owner }
         }
         var keys = entries.map { e -> String in
             guard let owner = owners[e.base], let uuid = e.uuid, uuid != owner else {
@@ -39,6 +40,11 @@ enum DisplayKeys {
             seen.insert(keys[i])
         }
         return keys
+    }
+
+    /// UUIDs of the displays that share their base with no other one connected now, by base.
+    static func alone(_ entries: [Entry]) -> [String: String] {
+        Dictionary(grouping: entries, by: \.base).compactMapValues { $0.count == 1 ? $0[0].uuid : nil }
     }
 
     static let maxNicknameLength = 24

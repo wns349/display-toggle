@@ -34,6 +34,7 @@ internal sealed class SettingsForm : Form
         MaximizeBox = false;
         MinimizeBox = true;
         StartPosition = FormStartPosition.CenterScreen;
+        AutoScroll = true; // only when many remembered displays don't fit the screen
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
         Font = Theme.Body;
@@ -153,12 +154,13 @@ internal sealed class SettingsForm : Form
         int U(int v) => LogicalToDeviceUnits(v);
         var pad = U(20);
         var width = U(520) - pad * 2;
+        var top = AutoScrollPosition.Y; // 0, or negative when scrolled down
         var y = U(14);
 
         void Place(Control c, int height, int gapAfter)
         {
             if (!c.Visible) return;
-            c.SetBounds(pad, y, width, height);
+            c.SetBounds(pad, top + y, width, height);
             y += height + gapAfter;
         }
 
@@ -179,7 +181,13 @@ internal sealed class SettingsForm : Form
         _about.Width = width;
         _about.PerformLayout();
         Place(_about, _about.Height, 0);
-        var size = new Size(U(520), y + U(20));
+        var content = y + U(20);
+        var room = Screen.FromControl(this).WorkingArea.Height - (Height - ClientSize.Height) - U(20);
+        var scrolls = content > room;
+        var minSize = new Size(0, scrolls ? content : 0);
+        if (AutoScrollMinSize != minSize) AutoScrollMinSize = minSize;
+        // ClientSize leaves out the scroll bar, so the width stays the same either way.
+        var size = new Size(U(520), scrolls ? room : content);
         if (ClientSize != size) ClientSize = size;
     }
 

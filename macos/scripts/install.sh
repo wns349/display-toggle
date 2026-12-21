@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 ./scripts/build-app.sh
 pkill -x DisplayToggle 2>/dev/null || true   # SIGTERM: the app turns displays back on, then exits
-sleep 1
+for _ in $(seq 50); do pgrep -x DisplayToggle >/dev/null || break; sleep 0.2; done   # until it has quit (10 s at most)
 rm -rf /Applications/DisplayToggle.app
 cp -R build/DisplayToggle.app /Applications/
 open /Applications/DisplayToggle.app
