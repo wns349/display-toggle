@@ -2,6 +2,7 @@ using DisplayToggle.Core;
 using DisplayToggle.Platform;
 using DisplayToggle.UI;
 using Microsoft.Win32;
+using System.Runtime.InteropServices;
 
 namespace DisplayToggle;
 
@@ -50,6 +51,9 @@ internal sealed class App : ApplicationContext
         _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); Displays.Refresh(); };
         SystemEvents.DisplaySettingsChanged += OnSystemDisplayChange;
         SystemEvents.UserPreferenceChanged += OnPreferenceChanged;
+        // Windows closes apps one by one at sign-out and shutdown. Ask to be last: if another app stops the
+        // shutdown and the user cancels it, this one is still running and can turn displays back on.
+        SetProcessShutdownParameters(0x100, 0);
         SystemEvents.SessionEnding += (_, _) => RestoreDisplays();
         Application.ApplicationExit += (_, _) => RestoreDisplays();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => RestoreDisplays();
@@ -142,8 +146,15 @@ internal sealed class App : ApplicationContext
     /// </summary>
     private void RestoreDisplays()
     {
-        try { Displays.RestoreTurnedOff(); } catch { /* best effort while exiting */ }
+        try
+        {
+            if (!Displays.RestoreTurnedOff()) ErrorLog.Write(new InvalidOperationException("A display is still off while exiting: " + Displays.LastError));
+        }
+        catch { /* best effort while exiting */ }
     }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessShutdownParameters(uint level, uint flags);
 
     public void Quit()
     {

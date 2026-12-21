@@ -155,6 +155,7 @@ public static class DisplayConfig
         Memory.BeforeOff(on, signature, new Layout(paths, modes));
 
         var (newPaths, newModes) = Compact(keep, modes);
+        MoveToOrigin(newModes); // when the main display is the one going off, another becomes main
         Check(SetDisplayConfig((uint)newPaths.Length, newPaths, (uint)newModes.Length, newModes, ApplyFlags), "SetDisplayConfig");
         RememberChange(on.Where(k => k != key).ToList());
     }
