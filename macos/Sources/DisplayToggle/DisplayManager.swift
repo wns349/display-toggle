@@ -60,52 +60,80 @@ final class DisplayManager: ObservableObject {
     private var sleepRestore = SleepRestore()
     /// Between the Mac or its screens going to sleep and waking.
     private var asleep = false
-    /// Counts wakes, so only the latest one's checks keep running.
-    private var wakeCount = 0
+    /// The screens went to sleep and macOS hasn't said they woke. It lists a dark screen as active, and
+    /// not always as asleep, so this is checked as well.
+    private var screensAsleep = false
+    /// Counts sleeps and wakes, so work planned after an earlier one stops.
+    private var powerEvents = 0
 
     private func prepareForSleep(system: Bool) {
         refresh()
         asleep = true
-        let off = displays.filter { turnedOffKeys.contains($0.key) && !$0.isActive }
+        powerEvents += 1
+        screensAsleep = true
+        // Including one just turned off that macOS still lists as active.
+        let off = displays.filter { turnedOffKeys.contains($0.key) && (!$0.isActive || lastDisplayGuard.turningOff[$0.id] != nil) }
         NSLog("DisplayToggle: \(system ? "Mac" : "screens") going to sleep; turning \(off.count) display(s) back on")
         sleepRestore.willSleep(turnedOff: Set(off.map(\.key)), system: system)
         apply(off.map(\.id), enabled: true)
     }
 
     private func afterWake(system: Bool) {
-        asleep = false
-        let count = sleepRestore.didWake(system: system)
-        refresh()
-        if count {
-            // Any of ours still off (the change before sleep didn't take): turn it on first. That makes
-            // macOS set up its displays again, as a replug would.
-            apply(displays.filter { sleepRestore.pending.contains($0.key) && !$0.isActive }.map(\.id), enabled: true)
+        if !system { screensAsleep = false }
+        guard sleepRestore.didWake(system: system) else {
+            NSLog("DisplayToggle: screens woke while the Mac was going to sleep")
+            // If it stays awake for 10 seconds (this timer stops during sleep), it isn't going to sleep after all.
+            let event = powerEvents
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                if let self, event == self.powerEvents { self.afterWake(system: true) }
+            }
+            return
         }
-        NSLog("DisplayToggle: awake; \(sleepRestore.pending.count) display(s) to turn off again; \(stateForLog)")
-        wakeCount += 1
-        checkAfterWake(wakeCount, started: Date())
+        asleep = false
+        powerEvents += 1
+        let event = powerEvents
+        // macOS doesn't always say that the screens woke.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            if let self, event == self.powerEvents { self.screensAsleep = false }
+        }
+        refresh()
+        NSLog("DisplayToggle: \(system ? "Mac" : "screens") awake; \(sleepRestore.pending.count) display(s) to turn off again; \(stateForLog)")
+        // Any of ours still off (the change before sleep didn't take): turn it on first. That makes
+        // macOS set up its displays again, as a replug would.
+        apply(displays.filter { sleepRestore.pending.contains($0.key) && !$0.isActive }.map(\.id), enabled: true)
+        checkAfterWake(event, started: Date())
+    }
+
+    /// When a key was last pressed or the mouse last moved.
+    private static func lastInput() -> Date {
+        guard let any = CGEventType(rawValue: ~0) else { return Date() }
+        return Date(timeIntervalSinceNow: -CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any))
     }
 
     /// Once a second: macOS brings displays back one by one after waking and doesn't always report
     /// each change. Goes on for 15 seconds, or for as long as displays wait to be turned off again.
-    private func checkAfterWake(_ wake: Int, started: Date) {
+    private func checkAfterWake(_ event: Int, started: Date) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, wake == self.wakeCount, !self.asleep else { return }
+            guard let self, event == self.powerEvents, !self.asleep else { return }
             self.refresh()
-            let seen = self.displays.map { SleepRestore.Seen(key: $0.key, isActive: $0.isActive, isAwake: !$0.isAsleep) }
-            switch self.sleepRestore.step(seen, locked: Self.screenIsLocked()) {
+            let seen = self.displays.map { 
+                SleepRestore.Seen(key: $0.key, isActive: $0.isActive && self.lastDisplayGuard.turningOff[$0.id] == nil,
+                                  isAwake: !$0.isAsleep)
+            }
+            let usable = !self.screensAsleep && !Self.screenIsLocked()
+            switch self.sleepRestore.step(seen, usable: usable, lastInput: Self.lastInput()) {
             case .wait: break
             case .turnOff(let keys): self.turnOffAgain(keys)
             case .done: if Date().timeIntervalSince(started) > 15 { return }
             }
-            self.checkAfterWake(wake, started: started)
+            self.checkAfterWake(event, started: started)
         }
     }
 
     private func turnOffAgain(_ keys: [String]) {
         NSLog("DisplayToggle: turning \(keys.count) display(s) off again; \(stateForLog)")
         let ids = displays.filter { keys.contains($0.key) && $0.isActive }.map(\.id)
-        guard apply(ids, enabled: false) else { return }
+        guard apply(ids, enabled: false) else { return sleepRestore.retry(keys) }
         turnedOffKeys.formUnion(keys)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.restoreIfDark() }
     }
@@ -117,7 +145,7 @@ final class DisplayManager: ObservableObject {
 
     /// For Console: which displays are on and awake, without names.
     private var stateForLog: String {
-        displays.map { "\($0.isBuiltin ? "built-in" : "external") \($0.isActive ? "on" : "off")\($0.isAsleep ? " asleep" : "")" }
+        displays.map { "\($0.isBuiltin ? "built-in" : "external") \(CGDisplayVendorNumber($0.id))-\(CGDisplayModelNumber($0.id)) \($0.isActive ? "on" : "off")\($0.isAsleep ? " asleep" : "")" }
             .joined(separator: ", ")
     }
 
@@ -125,20 +153,18 @@ final class DisplayManager: ObservableObject {
 
     private var darkCheckPending = false
 
-    /// Whether displays we turned off are the only ones left (say, the last lit one was unplugged).
+    /// Whether no screen is lit but one could be turned on (say, the last lit one was unplugged).
     private var isDark: Bool {
         !asleep && !displays.contains { $0.isActive && !$0.isAsleep }
-            && displays.contains { turnedOffKeys.contains($0.key) && !$0.isActive }
+            && displays.contains { !$0.isActive }
     }
 
-    /// Turns our displays back on when no screen is lit, so the Mac never needs a replug to be used.
+    /// Turns displays back on when no screen is lit, so the Mac never needs a replug to be used.
     private func restoreIfDark() {
         refresh()
         guard isDark else { return }
-        NSLog("DisplayToggle: no screen is on; turning ours back on; \(stateForLog)")
-        let off = displays.filter { turnedOffKeys.contains($0.key) && !$0.isActive }
-        off.forEach { sleepRestore.forget($0.key) }
-        apply(off.map(\.id), enabled: true)
+        NSLog("DisplayToggle: no screen is on; turning the others back on; \(stateForLog)")
+        apply(displays.filter { !$0.isActive }.map(\.id), enabled: true)
     }
 
     private static func loadConfigureEnabled() -> ConfigureEnabledFn? {
@@ -167,6 +193,12 @@ final class DisplayManager: ObservableObject {
         return Array(ids.prefix(Int(count)))
     }
 
+    /// While no real display is ready (all unplugged, or just after waking), macOS lists a made-up one, on
+    /// and awake: vendor 'unkn', model 'virt'. It must never count as a screen someone can see.
+    private static func isPlaceholder(_ id: CGDirectDisplayID) -> Bool {
+        CGDisplayVendorNumber(id) == 0x756E_6B6E && CGDisplayModelNumber(id) == 0x7669_7274
+    }
+
     /// vendor-model-serial from the EDID. Two identical monitors can share it (same or zero serial).
     static func baseKey(_ id: CGDirectDisplayID) -> String {
         "\(CGDisplayVendorNumber(id))-\(CGDisplayModelNumber(id))-\(CGDisplaySerialNumber(id))"
@@ -186,7 +218,7 @@ final class DisplayManager: ObservableObject {
         }
         let alone = UserDefaults.standard.dictionary(forKey: seenAloneKey) as? [String: String] ?? [:]
         let keys = DisplayKeys.assign(entries, owners: &owners, seenAlone: alone)
-        let nowAlone = alone.merging(DisplayKeys.alone(entries)) { $1 }
+        let nowAlone = alone.merging(DisplayKeys.alone(entries)) { first, _ in first }
         if nowAlone != alone { UserDefaults.standard.set(nowAlone, forKey: seenAloneKey) }
         if owners != before { UserDefaults.standard.set(owners, forKey: ownersKey) }
         return keys
@@ -204,10 +236,11 @@ final class DisplayManager: ObservableObject {
     }
 
     func refresh() {
-        let online = Self.list(online: true)
+        let online = Self.list(online: true).filter { !Self.isPlaceholder($0) }
         // With hardware mirroring only the main display of the set is "active", but the others are on too.
         let active = Set(Self.list(online: false)).union(online.filter { CGDisplayMirrorsDisplay($0) != 0 })
-        var names = UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:]
+        let savedNames = UserDefaults.standard.dictionary(forKey: namesKey) as? [String: String] ?? [:]
+        var names = savedNames
         var screenNames: [CGDirectDisplayID: String] = [:]
         for screen in NSScreen.screens {
             if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
@@ -227,13 +260,12 @@ final class DisplayManager: ObservableObject {
                 isAsleep: CGDisplayIsAsleep(id) != 0
             ))
         }
-        UserDefaults.standard.set(names, forKey: namesKey)
+        if names != savedNames { UserDefaults.standard.set(names, forKey: namesKey) }
         result = Display.sorted(result)
         lastDisplayGuard.prune(active: active)
-        // One that was unplugged, or that macOS turned on by itself (a replug), is no longer ours to manage.
-        turnedOffKeys = turnedOffKeys.filter { key in
-            result.contains { $0.key == key && (!$0.isActive || lastDisplayGuard.turningOff[$0.id] != nil) }
-        }
+        // One that came back on by itself (a replug) is no longer ours to manage. One that is only missing
+        // still is: monitors can drop off the list for a moment, above all around sleep.
+        for d in result where d.isActive && lastDisplayGuard.turningOff[d.id] == nil { turnedOffKeys.remove(d.key) }
         if result != displays { displays = result }
         HotKeyCenter.shared.knownDisplaysChanged(result)
         if isDark && !darkCheckPending {
@@ -302,6 +334,7 @@ final class DisplayManager: ObservableObject {
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success else {
             fail("Could not start the display change.")
+            scheduleRefresh()
             return false
         }
         for id in ids {
@@ -309,6 +342,7 @@ final class DisplayManager: ObservableObject {
             guard err == .success else {
                 CGCancelDisplayConfiguration(config)
                 fail("Display call failed (error \(err.rawValue)).")
+                scheduleRefresh()
                 return false
             }
         }
@@ -347,6 +381,7 @@ final class DisplayManager: ObservableObject {
     }
 
     func enableAll() {
+        sleepRestore.forgetAll()
         refresh()
         for d in displays where !d.isActive { setEnabled(d.id, true) }
     }

@@ -32,6 +32,9 @@ public sealed class LayoutMemory<T> where T : class
         if (_displays.SetEquals(on)) _layout = null; // everything is back
     }
 
+    /// <summary>The layout was replaced as a whole: there is nothing to go back to.</summary>
+    public void Clear() => _layout = null;
+
     /// <summary>
     /// The remembered layout if it covers every display in <paramref name="wanted"/> (it can have more:
     /// leave those out), or null when there is none or the user changed something since.

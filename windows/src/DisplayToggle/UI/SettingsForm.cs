@@ -33,7 +33,7 @@ internal sealed class SettingsForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = true;
-        StartPosition = FormStartPosition.CenterScreen;
+        StartPosition = FormStartPosition.Manual; // centered in OnLoad, once the size is known
         AutoScroll = true; // only when many remembered displays don't fit the screen
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96f, 96f);
@@ -147,6 +147,18 @@ internal sealed class SettingsForm : Form
         _ = DwmSetWindowAttribute(Handle, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref v, sizeof(int));
     }
 
+    private bool _placed;
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Location = area.Location; // on that screen first, so the size is right for its scaling
+        PerformLayout();
+        Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + Math.Max(0, (area.Height - Height) / 2));
+        _placed = true;
+    }
+
     protected override void OnLayout(LayoutEventArgs e)
     {
         base.OnLayout(e);
@@ -182,13 +194,15 @@ internal sealed class SettingsForm : Form
         _about.PerformLayout();
         Place(_about, _about.Height, 0);
         var content = y + U(20);
-        var room = Screen.FromControl(this).WorkingArea.Height - (Height - ClientSize.Height) - U(20);
+        // Not Screen.FromControl: before the window exists, that would create it too early.
+        var area = Screen.FromPoint(IsHandleCreated ? new Point(Left + Width / 2, Top) : Cursor.Position).WorkingArea;
+        var room = area.Height - (Height - ClientSize.Height) - U(20);
         var scrolls = content > room;
         var minSize = new Size(0, scrolls ? content : 0);
         if (AutoScrollMinSize != minSize) AutoScrollMinSize = minSize;
-        // ClientSize leaves out the scroll bar, so the width stays the same either way.
-        var size = new Size(U(520), scrolls ? room : content);
+        var size = new Size(U(520) + (scrolls ? SystemInformation.VerticalScrollBarWidth : 0), scrolls ? room : content);
         if (ClientSize != size) ClientSize = size;
+        if (_placed && Bottom > area.Bottom) Top = Math.Max(area.Top, area.Bottom - Height); // it grew past the edge
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

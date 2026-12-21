@@ -16,6 +16,7 @@ internal sealed class App : ApplicationContext
     private readonly System.Windows.Forms.Timer _refreshTimer = new() { Interval = 300 };
     private readonly System.Windows.Forms.Timer _hotKeyTimer = new() { Interval = 30_000 };
     private readonly Control _invoker = new();
+    private bool _trayGone;
     private TrayPanel? _panel;
     private SettingsForm? _settings;
 
@@ -28,10 +29,15 @@ internal sealed class App : ApplicationContext
         HotKeys = new HotKeys(Store, key => Displays.Toggle(key));
 
         // A display left off by a crash or force-quit of an earlier run comes back now.
-        if (!Displays.RestoreTurnedOff()) RetryRestore();
+        var left = Store.Settings.TurnedOff.ToList();
+        if (!Displays.RestoreTurnedOff()) RetryRestore(left);
         HotKeys.RegisterAll();
         // Another app may hold one of our shortcuts at sign-in and let it go later.
-        _hotKeyTimer.Tick += (_, _) => HotKeys.RetryFailed();
+        _hotKeyTimer.Tick += (_, _) =>
+        {
+            if (Store.RetryLoad()) { HotKeys.RegisterAll(); Displays.RestoreTurnedOff(); }
+            else HotKeys.RetryFailed();
+        };
         _hotKeyTimer.Start();
         try { LaunchAtLogin.RefreshPath(); } catch { /* not important */ }
 
@@ -49,14 +55,17 @@ internal sealed class App : ApplicationContext
         AppDomain.CurrentDomain.ProcessExit += (_, _) => RestoreDisplays();
     }
 
-    /// <summary>Windows couldn't list the displays at launch: try again every 3 seconds for a minute.</summary>
-    private void RetryRestore()
+    /// <summary>
+    /// Windows couldn't list or change the displays at launch (say, the screen is locked): try again every
+    /// 3 seconds for a minute, for the displays left off by the earlier run only.
+    /// </summary>
+    private void RetryRestore(IReadOnlyCollection<string> keys)
     {
-        var left = 20;
+        var tries = 20;
         var timer = new System.Windows.Forms.Timer { Interval = 3000 };
         timer.Tick += (_, _) =>
         {
-            if (Displays.RestoreTurnedOff() || --left == 0) timer.Dispose();
+            if (Displays.RestoreTurnedOff(keys) || --tries == 0) timer.Dispose();
         };
         timer.Start();
     }
@@ -88,6 +97,7 @@ internal sealed class App : ApplicationContext
 
     private void UpdateTrayIcon()
     {
+        if (_trayGone) return; // the last restores while exiting still report changes
         var on = !Displays.HasDisabled;
         _tray.Icon = Icons.Tray(on, SystemInformation.SmallIconSize.Width);
         _tray.Text = on ? "Display Toggle" : "Display Toggle (a display is off)";
@@ -100,12 +110,12 @@ internal sealed class App : ApplicationContext
         if (_panel is { IsDisposed: false, Visible: true }) { _panel.Close(); return; }
         // Clicking the tray icon while the panel is open first closes it (it loses focus); don't reopen it.
         if (DateTime.UtcNow - _panelClosedAt < TimeSpan.FromMilliseconds(300)) return;
-        Displays.ClearError();
         Displays.Refresh();
         _panel = new TrayPanel(this);
         _panel.FormClosed += (_, _) =>
         {
             _panelClosedAt = DateTime.UtcNow;
+            Displays.ClearError(); // it has been seen
             _panel = null; // a closed modeless form disposes itself
         };
         _panel.ShowNear(Cursor.Position);
@@ -116,10 +126,9 @@ internal sealed class App : ApplicationContext
     {
         if (_settings is null || _settings.IsDisposed)
         {
-            Displays.ClearError();
             Displays.Refresh();
             _settings = new SettingsForm(this);
-            _settings.FormClosed += (_, _) => _settings = null;
+            _settings.FormClosed += (_, _) => { _settings = null; Displays.ClearError(); };
             _settings.Show();
         }
         if (_settings.WindowState == FormWindowState.Minimized) _settings.WindowState = FormWindowState.Normal;
@@ -149,6 +158,7 @@ internal sealed class App : ApplicationContext
         SystemEvents.UserPreferenceChanged -= OnPreferenceChanged;
         _refreshTimer.Dispose();
         _hotKeyTimer.Dispose();
+        _trayGone = true;
         _tray.Visible = false;
         _tray.Dispose();
         HotKeys.Dispose();

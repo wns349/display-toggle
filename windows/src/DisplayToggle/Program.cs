@@ -36,7 +36,11 @@ internal static class Program
             (_, _) => ui.Post(_ => app.ShowSettings(), null), null, Timeout.Infinite, executeOnlyOnce: false);
 
         // First launch with nothing set up yet: open Settings so the user sees where the app went.
-        if (firstRun) app.ShowSettings();
+        if (firstRun)
+        {
+            app.Store.Save(); // so the next launch isn't the first
+            app.ShowSettings();
+        }
 
         Application.Run(app);
         registration.Unregister(null);

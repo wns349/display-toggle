@@ -25,6 +25,7 @@ func shortcutTests() {
         checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_C, typed: "С"), "C", "Russian С is the C key")
         checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_Q, typed: "A"), "A", "a Latin layout's own letter is kept (French AZERTY)")
         checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_Semicolon, typed: "Ö"), "Ö", "accented Latin letters are kept")
+        checkEqual(Shortcut.latinLabel(keyCode: kVK_ANSI_A, typed: "Ạ"), "Ạ", "Vietnamese letters are Latin too")
         checkEqual(Shortcut.specialKeys[kVK_Space], "Space", "Space has a readable label")
     }
 }

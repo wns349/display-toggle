@@ -8,6 +8,7 @@ public sealed class FakeBackend : IDisplayBackend
     public bool FailEnable;
     public bool FailDisable;
     public bool FailList;
+    public bool FailRestore;
     public int Lag; // List() calls that still report a turned-off display as active
 
     private readonly Dictionary<string, int> _lagging = new();
@@ -39,12 +40,14 @@ public sealed class FakeBackend : IDisplayBackend
     {
         Calls.Add("on " + key);
         if (FailEnable) throw new InvalidOperationException("driver said no");
+        if (_lagging.GetValueOrDefault(key) > 0) return; // still listed as on: the real one does nothing then
         Targets[key] = Targets[key] with { IsActive = true };
     }
 
     public void RestoreSavedLayout()
     {
         Calls.Add("restore");
+        if (FailRestore) throw new InvalidOperationException("driver said no");
         foreach (var k in Targets.Keys.ToList()) Targets[k] = Targets[k] with { IsActive = true };
     }
 }
@@ -218,7 +221,8 @@ public class DisplayManagerTests : IDisposable
         b.Lag = 2;
         m.SetEnabled("dell", false);
         Assert.Equal(new[] { "dell" }, NewStoreFrom(store).TurnedOff);
-        m.RestoreTurnedOff(); // quitting right away: it still looks active
+        b.Lag = 0;
+        Assert.True(m.RestoreTurnedOff()); // quitting right away: it still looks active
         Assert.True(b.Targets["dell"].IsActive);
         Assert.Contains("on dell", b.Calls);
     }
@@ -237,6 +241,21 @@ public class DisplayManagerTests : IDisposable
         Assert.True(m.RestoreTurnedOff());
         Assert.True(b.Targets["dell"].IsActive);
         Assert.Null(m.LastError);
+    }
+
+    [Fact]
+    public void RefusedRestoreIsReportedAndKept()
+    {
+        var b = new FakeBackend(("laptop", true, true), ("dell", false, false), ("tv", false, false)) { FailEnable = true, FailRestore = true };
+        var store = NewStore();
+        store.Settings.TurnedOff.AddRange(new[] { "dell", "tv" });
+        var m = new DisplayManager(store, b);
+        Assert.False(m.RestoreTurnedOff());
+        Assert.Equal(new[] { "dell", "tv" }, NewStoreFrom(store).TurnedOff);
+        b.FailEnable = false;
+        Assert.True(m.RestoreTurnedOff(new[] { "dell" })); // a retry for one leaves the other alone
+        Assert.True(b.Targets["dell"].IsActive);
+        Assert.False(b.Targets["tv"].IsActive);
     }
 
     [Fact]

@@ -28,7 +28,7 @@ struct Shortcut: Codable, Equatable {
     /// their own letters, but ⌘ shortcuts still follow the Latin key, so ⌘ㅂ is ⌘Q. Latin letters,
     /// accented ones included, are kept as typed.
     static func latinLabel(keyCode: Int, typed: String) -> String {
-        guard let c = typed.unicodeScalars.first, c.value > 0x24F, let latin = ansiLetters[keyCode] else { return typed }
+        guard let c = typed.unicodeScalars.first, c.value > 0x24F, !(0x1E00...0x1EFF).contains(c.value), let latin = ansiLetters[keyCode] else { return typed }
         return latin
     }
 

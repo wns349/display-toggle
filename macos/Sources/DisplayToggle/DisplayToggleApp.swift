@@ -140,6 +140,7 @@ struct DisplayPanel: View {
                 .padding(.bottom, 6)
         }
         .frame(width: 280)
+        .onAppear { manager.refresh() }
     }
 }
 

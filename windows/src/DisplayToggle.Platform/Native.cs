@@ -7,6 +7,7 @@ internal static class Native
 {
     public const uint QDC_ALL_PATHS = 0x1;
     public const uint QDC_ONLY_ACTIVE_PATHS = 0x2;
+    public const uint QDC_DATABASE_CURRENT = 0x4;
 
     public const uint SDC_USE_SUPPLIED_DISPLAY_CONFIG = 0x20;
     public const uint SDC_VALIDATE = 0x40;

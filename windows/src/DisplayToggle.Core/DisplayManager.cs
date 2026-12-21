@@ -140,21 +140,29 @@ public sealed class DisplayManager
     /// <summary>
     /// Turns back on the displays this app turned off: at quit, and at launch after a crash or force-quit.
     /// Displays the user turned off in Windows Settings are left alone.
-    /// Returns false, and still remembers them, when Windows didn't say which displays there are: try again later.
+    /// Returns false, and still remembers them, when Windows didn't answer or one is still off: try again later.
     /// </summary>
-    public bool RestoreTurnedOff()
+    /// <param name="only">Just these displays; null for all.</param>
+    public bool RestoreTurnedOff(IReadOnlyCollection<string>? only = null)
     {
+        bool Mine(string k) => only is null || only.Contains(k);
         if (!Refresh()) return false;
-        if (S.TurnedOff.Count == 0) return true;
-        foreach (var key in S.TurnedOff.ToList())
+        if (!S.TurnedOff.Any(Mine)) return true;
+        // One just turned off can still be listed as on, and turning it on would do nothing: let Windows catch up.
+        for (var i = 0; i < 10 && Displays.Any(d => d.IsActive && Mine(d.Key) && _guard.IsTurningOff(d.Key)); i++)
+        {
+            Thread.Sleep(100);
+            Refresh();
+        }
+        foreach (var key in S.TurnedOff.Where(Mine).ToList())
         {
             if (Displays.Any(d => d.Key == key && (!d.IsActive || _guard.IsTurningOff(key)))) SetEnabled(key, true);
         }
-        if (S.TurnedOff.Count > 0 && Displays.Any(d => S.TurnedOff.Contains(d.Key) && !d.IsActive)) TryRestoreSavedLayout();
+        if (Displays.Any(d => S.TurnedOff.Contains(d.Key) && Mine(d.Key) && !d.IsActive)) TryRestoreSavedLayout();
         if (_readError is not null) return false;
-        S.TurnedOff.RemoveAll(k => Displays.All(d => d.Key != k || d.IsActive)); // unplugged ones: Windows restores them on replug
+        S.TurnedOff.RemoveAll(k => Mine(k) && Displays.All(d => d.Key != k || d.IsActive)); // unplugged ones: Windows restores them on replug
         _store.Save();
-        return true;
+        return !S.TurnedOff.Any(Mine);
     }
 
     private void TryRestoreSavedLayout()

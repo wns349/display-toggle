@@ -25,8 +25,10 @@ public sealed class SettingsStore
     public string Path { get; }
     public AppSettings Settings { get; private set; } = new();
 
-    /// <summary>The file on disk couldn't be read: keep a copy of it before the first save replaces it.</summary>
+    /// <summary>The file on disk is damaged: keep a copy of it before the first save replaces it.</summary>
     private bool _keepUnreadable;
+    /// <summary>The file on disk was locked, and is probably fine: don't replace it before reading it.</summary>
+    private bool _locked;
 
     public SettingsStore(string path) => Path = path;
 
@@ -40,7 +42,7 @@ public sealed class SettingsStore
     {
         try
         {
-            _keepUnreadable = false;
+            _keepUnreadable = _locked = false;
             Settings = File.Exists(Path)
                 ? JsonSerializer.Deserialize<AppSettings>(ReadWithRetry(), Options) ?? new AppSettings()
                 : new AppSettings();
@@ -48,7 +50,8 @@ public sealed class SettingsStore
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
         {
             Settings = new AppSettings();
-            _keepUnreadable = true;
+            _keepUnreadable = e is JsonException;
+            _locked = !_keepUnreadable;
         }
         Settings.Shortcuts ??= new();
         Settings.Nicknames ??= new();
@@ -69,14 +72,35 @@ public sealed class SettingsStore
         for (var attempt = 1; ; attempt++)
         {
             try { return File.ReadAllText(Path); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 10) { Thread.Sleep(200); }
+            catch (Exception e) when ((e is IOException or UnauthorizedAccessException) && attempt < 10) { Thread.Sleep(200); }
         }
+    }
+
+    /// <summary>
+    /// If the file was locked at launch, tries to read it now and adds what it holds to the current
+    /// settings; anything set since launch wins. Returns true when it did.
+    /// </summary>
+    public bool RetryLoad()
+    {
+        if (!_locked) return false;
+        AppSettings? old = null;
+        try { if (File.Exists(Path)) old = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Path), Options); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        catch (JsonException) { _keepUnreadable = true; }
+        _locked = false;
+        if (old is null) return false;
+        foreach (var (k, v) in old.Shortcuts ?? new()) if (v is not null) Settings.Shortcuts.TryAdd(k, v);
+        foreach (var (k, v) in old.Nicknames ?? new()) if (Nicknames.Clean(v) is { } name) Settings.Nicknames.TryAdd(k, name);
+        foreach (var (k, v) in old.KnownDisplays ?? new()) Settings.KnownDisplays.TryAdd(k, v);
+        Settings.TurnedOff = Settings.TurnedOff.Union(old.TurnedOff ?? new()).ToList();
+        return true;
     }
 
     public void Save()
     {
         try
         {
+            if (_locked && !RetryLoad() && _locked) return; // still locked: keep what's on disk
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
             var tmp = Path + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(Settings, Options));
