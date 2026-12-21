@@ -110,19 +110,21 @@ final class DisplayManager: ObservableObject {
         return Date(timeIntervalSinceNow: -CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any))
     }
 
-    /// Once a second: macOS brings displays back one by one after waking and doesn't always report
+    /// Twice a second: macOS brings displays back one by one after waking and doesn't always report
     /// each change. Goes on for 15 seconds, or for as long as displays wait to be turned off again.
     private func checkAfterWake(_ event: Int, started: Date) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, event == self.powerEvents, !self.asleep else { return }
             self.refresh()
+            let before = self.sleepRestore.waitingFor
             let seen = self.displays.map { 
                 SleepRestore.Seen(key: $0.key, isActive: $0.isActive && self.lastDisplayGuard.turningOff[$0.id] == nil,
                                   isAwake: !$0.isAsleep)
             }
-            let usable = !self.screensAsleep && !Self.screenIsLocked()
-            switch self.sleepRestore.step(seen, usable: usable, lastInput: Self.lastInput()) {
-            case .wait: break
+            switch self.sleepRestore.step(seen, screensOn: !self.screensAsleep, locked: Self.screenIsLocked(),
+                                          lastInput: Self.lastInput()) {
+            case .wait:
+                if self.sleepRestore.waitingFor != before { NSLog("DisplayToggle: waiting for \(self.sleepRestore.waitingFor)") }
             case .turnOff(let keys): self.turnOffAgain(keys)
             case .done: if Date().timeIntervalSince(started) > 15 { return }
             }
