@@ -152,7 +152,8 @@ struct DisplayRow: View {
 
     /// "2560×1440" or "Off", after the model name when the title is a nickname.
     private var subtitle: String {
-        let state = display.isActive ? display.resolution : "Off"
+        let state = manager.switching[display.key].map { $0 ? "Turning on…" : "Turning off…" }
+            ?? (display.isActive ? display.resolution : "Off")
         return display.nickname == nil ? state : "\(display.modelName) · \(state)"
     }
 
@@ -168,11 +169,11 @@ struct DisplayRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Toggle("", isOn: Binding(get: { display.isActive }, set: { manager.setEnabled(display.id, $0) }))
+            Toggle("", isOn: Binding(get: { manager.shownOn(display) }, set: { manager.switchByHand(display, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .disabled(!manager.isSupported || locked)
+                .disabled(!manager.isSupported || locked || manager.switching[display.key] != nil)
                 .help(locked ? "Can't turn off your only display"
                       : "\(display.isActive ? "Turn off" : "Turn on") \(display.displayName)")
         }

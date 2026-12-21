@@ -312,7 +312,8 @@ struct DisplaySettingsRow: View {
     /// "On · 2560×1440", after the model name when the title is a nickname.
     private var status: String {
         let state: String
-        if let display { state = display.isActive ? "On · \(display.resolution)" : "Off" } else { state = "Not connected" }
+        if let on = manager.switching[key] { state = on ? "Turning on…" : "Turning off…" }
+        else if let display { state = display.isActive ? "On · \(display.resolution)" : "Off" } else { state = "Not connected" }
         return nickname == nil ? state : "\(modelName) · \(state)"
     }
 
@@ -344,11 +345,11 @@ struct DisplaySettingsRow: View {
                 }
                 Spacer(minLength: 8)
                 ShortcutRecorder(action: action, session: session)
-                Toggle("", isOn: Binding(get: { display?.isActive ?? false },
-                                         set: { on in if let display { manager.setEnabled(display.id, on) } }))
+                Toggle("", isOn: Binding(get: { display.map(manager.shownOn) ?? false },
+                                         set: { on in if let display { manager.switchByHand(display, on) } }))
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .disabled(display == nil || !manager.isSupported || locked)
+                    .disabled(display == nil || !manager.isSupported || locked || manager.switching[key] != nil)
                     .help(display == nil ? "\(title) is not connected"
                           : locked ? "Can't turn off your only display"
                           : "\(display!.isActive ? "Turn off" : "Turn on") \(title)")

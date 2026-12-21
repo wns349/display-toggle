@@ -267,6 +267,9 @@ final class DisplayManager: ObservableObject {
         // still is: monitors can drop off the list for a moment, above all around sleep.
         for d in result where d.isActive && lastDisplayGuard.turningOff[d.id] == nil { turnedOffKeys.remove(d.key) }
         if result != displays { displays = result }
+        if !switching.isEmpty {
+            switching = switching.filter { key, on in result.contains { $0.key == key && $0.isActive != on } }
+        }
         HotKeyCenter.shared.knownDisplaysChanged(result)
         if isDark && !darkCheckPending {
             // Look again in a moment: there can be no active display for an instant while macOS switches.
@@ -292,6 +295,31 @@ final class DisplayManager: ObservableObject {
     }
 
     // MARK: - Actions
+
+    /// Displays being switched from the panel or Settings: key -> the state asked for. macOS takes about
+    /// a second to rearrange the displays and the app can't draw meanwhile, so the switch shows the new
+    /// state first.
+    @Published private(set) var switching: [String: Bool] = [:]
+
+    /// What a display's switch shows.
+    func shownOn(_ d: Display) -> Bool { switching[d.key] ?? d.isActive }
+
+    /// A click on a display's switch: shows the new state at once, then makes the change.
+    func switchByHand(_ d: Display, _ on: Bool) {
+        guard switching[d.key] == nil else { return }
+        switching[d.key] = on
+        // Long enough for the switch to be drawn before the change holds everything up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self else { return }
+            guard self.setEnabled(d.id, on) else {
+                self.switching[d.key] = nil
+                return
+            }
+            self.refresh()
+            // refresh() ends it once macOS lists the new state; if that never happens, show what is true.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.switching[d.key] = nil }
+        }
+    }
 
     /// Whether this display may be turned off right now (never leave zero active displays).
     func canDisable(_ d: Display) -> Bool {
