@@ -75,7 +75,7 @@ final class DisplayManager: ObservableObject {
         let off = displays.filter { turnedOffKeys.contains($0.key) && (!$0.isActive || lastDisplayGuard.turningOff[$0.id] != nil) }
         NSLog("DisplayToggle: \(system ? "Mac" : "screens") going to sleep; turning \(off.count) display(s) back on")
         sleepRestore.willSleep(turnedOff: Set(off.map(\.key)), system: system)
-        apply(off.map(\.id), enabled: true)
+        apply(off.map(\.id), enabled: true, wait: true) // macOS holds off sleep until this returns
     }
 
     private func afterWake(system: Bool) {
@@ -133,8 +133,7 @@ final class DisplayManager: ObservableObject {
     private func turnOffAgain(_ keys: [String]) {
         NSLog("DisplayToggle: turning \(keys.count) display(s) off again; \(stateForLog)")
         let ids = displays.filter { keys.contains($0.key) && $0.isActive }.map(\.id)
-        guard apply(ids, enabled: false) else { return sleepRestore.retry(keys) }
-        turnedOffKeys.formUnion(keys)
+        apply(ids, enabled: false) { [weak self] in self?.sleepRestore.retry(keys) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.restoreIfDark() }
     }
 
@@ -162,7 +161,7 @@ final class DisplayManager: ObservableObject {
     /// Turns displays back on when no screen is lit, so the Mac never needs a replug to be used.
     private func restoreIfDark() {
         refresh()
-        guard isDark else { return }
+        guard isDark, turnOnsRunning == 0 else { return }
         NSLog("DisplayToggle: no screen is on; turning the others back on; \(stateForLog)")
         apply(displays.filter { !$0.isActive }.map(\.id), enabled: true)
     }
@@ -296,9 +295,8 @@ final class DisplayManager: ObservableObject {
 
     // MARK: - Actions
 
-    /// Displays being switched from the panel or Settings: key -> the state asked for. macOS takes about
-    /// a second to rearrange the displays and the app can't draw meanwhile, so the switch shows the new
-    /// state first.
+    /// Displays being switched from the panel or Settings: key -> the state asked for. The switch shows
+    /// it at once; macOS takes up to a second to get there.
     @Published private(set) var switching: [String: Bool] = [:]
 
     /// What a display's switch shows.
@@ -308,16 +306,14 @@ final class DisplayManager: ObservableObject {
     func switchByHand(_ d: Display, _ on: Bool) {
         guard switching[d.key] == nil else { return }
         switching[d.key] = on
-        // Long enough for the switch to be drawn before the change holds everything up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self else { return }
-            guard self.setEnabled(d.id, on) else {
-                self.switching[d.key] = nil
-                return
-            }
-            self.refresh()
-            // refresh() ends it once macOS lists the new state; if that never happens, show what is true.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.switching[d.key] = nil }
+        guard setEnabled(d.id, on) else {
+            switching[d.key] = nil
+            return
+        }
+        // refresh() ends it once macOS lists the new state; if that never happens, show what is true.
+        let change = changeCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            if let self, self.latestChange[d.id] == change { self.switching[d.key] = nil }
         }
     }
 
@@ -327,7 +323,8 @@ final class DisplayManager: ObservableObject {
         lastDisplayGuard.canDisable(d.id, active: displays.filter { $0.isActive && (!$0.isAsleep || $0.id == d.id) }.map(\.id))
     }
 
-    /// Turns a display on or off at the user's request (panel, shortcut, Settings).
+    /// Turns a display on or off at the user's request (panel, shortcut, Settings). Returns false when
+    /// refused; the change itself goes on in the background.
     @discardableResult
     func setEnabled(_ id: CGDirectDisplayID, _ enabled: Bool) -> Bool {
         guard configureEnabled != nil else {
@@ -340,49 +337,90 @@ final class DisplayManager: ObservableObject {
             NSSound.beep()
             return false
         }
-        let ok = apply([id], enabled: enabled)
-        if ok, let key = displays.first(where: { $0.id == id })?.key {
-            if enabled { turnedOffKeys.remove(key) } else { turnedOffKeys.insert(key) }
-            sleepRestore.forget(key)
-        }
-        return ok
+        if let key = displays.first(where: { $0.id == id })?.key { sleepRestore.forget(key) }
+        apply([id], enabled: enabled)
+        return true
     }
 
-    /// The display change itself, as one step, for the session only (a logout, restart or replug undoes it).
-    @discardableResult
-    private func apply(_ ids: [CGDirectDisplayID], enabled: Bool) -> Bool {
-        if applyTogether(ids, enabled: enabled) { return true }
+    /// Counts changes, and the latest one for each display, so an old one ending late doesn't undo a newer one.
+    private var changeCount = 0
+    private var latestChange: [CGDirectDisplayID: Int] = [:]
+    /// Turn-ons macOS is still working on.
+    private var turnOnsRunning = 0
+
+    /// Changes displays, all in one step, for the session only (a logout, restart or replug undoes it).
+    ///
+    /// Turning a display off takes macOS about half a second, but the call then waits 10 seconds before
+    /// it returns (seen on macOS 15, in any kind of process). So it runs in the background, and refresh()
+    /// notices the new state when macOS reports it. Each change gets its own thread: turning a display
+    /// back on works at once, even while an earlier turn-off still waits.
+    ///
+    /// With `wait`, returns only when it is done: for turning displays on before sleep or quitting.
+    /// `failed` is called on the main thread if macOS refused all of it.
+    private func apply(_ ids: [CGDirectDisplayID], enabled: Bool, wait: Bool = false, failed: (() -> Void)? = nil) {
+        guard let fn = configureEnabled, !ids.isEmpty else { return }
+        changeCount += 1
+        let change = changeCount
+        // Recorded before it starts, so the last-display check already counts it.
+        for id in ids {
+            latestChange[id] = change
+            if enabled {
+                lastDisplayGuard.markOn(id) // it stays in turnedOffKeys until refresh() sees it on
+            } else {
+                lastDisplayGuard.markTurningOff(id)
+                if let key = displays.first(where: { $0.id == id })?.key { turnedOffKeys.insert(key) }
+            }
+        }
+        if enabled { turnOnsRunning += 1 }
+        lastError = nil
+
+        let done = { (errors: [CGDirectDisplayID: String]) in
+            if enabled { self.turnOnsRunning -= 1 }
+            for id in errors.keys where self.latestChange[id] == change {
+                // refresh() then sees that it is still on, and no longer ours.
+                if !enabled { self.lastDisplayGuard.markOn(id) }
+                if let key = self.displays.first(where: { $0.id == id })?.key { self.switching[key] = nil }
+            }
+            if let message = errors.values.first { self.fail(message) }
+            if errors.count == ids.count { failed?() }
+            self.scheduleRefresh()
+        }
+        if wait {
+            done(Self.configure(fn, ids, enabled: enabled))
+        } else {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let errors = Self.configure(fn, ids, enabled: enabled)
+                DispatchQueue.main.async { done(errors) }
+            }
+            // macOS reports the change; look anyway, in case it doesn't.
+            for delay in [1.0, 2.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.refresh() }
+            }
+        }
+    }
+
+    /// The macOS calls. Runs on any thread and touches no state. Returns what went wrong, by display.
+    private static func configure(_ fn: ConfigureEnabledFn, _ ids: [CGDirectDisplayID], enabled: Bool) -> [CGDirectDisplayID: String] {
+        guard let error = configureTogether(fn, ids, enabled: enabled) else { return [:] }
+        var errors = Dictionary(uniqueKeysWithValues: ids.map { ($0, error) })
         // When turning several on, one that fails must not keep the others dark.
-        guard enabled, ids.count > 1 else { return false }
-        return ids.map { applyTogether([$0], enabled: true) }.contains(true)
+        if enabled && ids.count > 1 {
+            for id in ids { errors[id] = configureTogether(fn, [id], enabled: true) }
+        }
+        return errors
     }
 
-    private func applyTogether(_ ids: [CGDirectDisplayID], enabled: Bool) -> Bool {
-        guard let fn = configureEnabled, !ids.isEmpty else { return false }
+    private static func configureTogether(_ fn: ConfigureEnabledFn, _ ids: [CGDirectDisplayID], enabled: Bool) -> String? {
         var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success else {
-            fail("Could not start the display change.")
-            scheduleRefresh()
-            return false
-        }
+        guard CGBeginDisplayConfiguration(&config) == .success else { return "Could not start the display change." }
         for id in ids {
             let err = fn(config, id, enabled)
             guard err == .success else {
                 CGCancelDisplayConfiguration(config)
-                fail("Display call failed (error \(err.rawValue)).")
-                scheduleRefresh()
-                return false
+                return "Display call failed (error \(err.rawValue))."
             }
         }
-        let ok = CGCompleteDisplayConfiguration(config, .forSession) == .success
-        if ok {
-            for id in ids { if enabled { lastDisplayGuard.markOn(id) } else { lastDisplayGuard.markTurningOff(id) } }
-            lastError = nil
-        } else {
-            fail("Could not apply the display change.")
-        }
-        scheduleRefresh()
-        return ok
+        return CGCompleteDisplayConfiguration(config, .forSession) == .success ? nil : "Could not apply the display change."
     }
 
     private var errorCount = 0
@@ -408,10 +446,12 @@ final class DisplayManager: ObservableObject {
         toggle(d)
     }
 
-    func enableAll() {
+    /// Turns every display on. With `wait` (when quitting), returns only when that is done.
+    func enableAll(wait: Bool = true) {
         sleepRestore.forgetAll()
         refresh()
-        for d in displays where !d.isActive { setEnabled(d.id, true) }
+        // Including one just turned off that macOS still lists as active.
+        apply(displays.filter { !$0.isActive || lastDisplayGuard.turningOff[$0.id] != nil }.map(\.id), enabled: true, wait: wait)
     }
 
     var hasDisabled: Bool { displays.contains { !$0.isActive } }

@@ -129,7 +129,7 @@ struct DisplayPanel: View {
 
             Divider().padding(.vertical, 6).padding(.horizontal, 14)
 
-            PanelButton("Turn All On") { manager.enableAll() }
+            PanelButton("Turn All On") { manager.enableAll(wait: false) }
                 .disabled(!manager.hasDisabled)
             PanelButton("Settings…") {
                 NSApp.keyWindow?.close() // dismiss this panel
