@@ -67,6 +67,12 @@ internal sealed class HotKeys : NativeWindow, IDisposable
         Changed?.Invoke();
     }
 
+    /// <summary>Tries again to register the shortcuts another app held.</summary>
+    public void RetryFailed()
+    {
+        if (!_suspended && Failed.Count > 0) RegisterAll();
+    }
+
     /// <summary>Whether Windows lets this app take the combo right now (it is let go again at once).</summary>
     public bool CanRegister(Shortcut sc)
     {

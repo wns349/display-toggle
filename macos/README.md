@@ -11,6 +11,8 @@ A small, free macOS menu bar app that turns an external monitor **off as if it w
 - Safe by design:
   - It never turns off your last active display, even if two shortcuts are pressed at once.
   - A turned-off display comes back on after a restart, logout or replug, and when you quit the app. Nothing is saved between runs.
+  - If the last lit screen is unplugged, the displays you turned off come back on.
+  - Around sleep, turned-off displays are turned back on, and go off again about 5 seconds after waking, or a second after you unlock the Mac if that is later, once another screen is really lit. Until then they show a picture.
 
 ## Requirements
 

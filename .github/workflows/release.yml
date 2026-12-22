@@ -8,6 +8,12 @@ on:
   push:
     tags: ["v*"]
 
+# Publishing a release with a new tag starts this twice (release and push). Both do the same
+# work, so only the later one runs to the end.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -23,7 +29,7 @@ jobs:
         run: scripts/test.sh
       - name: Build the app and the disk image
         run: |
-          export VERSION="${GITHUB_REF_NAME#v}"
+          export VERSION="${GITHUB_REF_NAME#v}" REQUIRE_UNIVERSAL=1
           scripts/build-app.sh
           mkdir -p dmg && cp -R build/DisplayToggle.app dmg/ && ln -s /Applications dmg/Applications
           hdiutil create -volname "Display Toggle" -srcfolder dmg -ov -format UDZO "build/DisplayToggle-$VERSION-macOS.dmg"

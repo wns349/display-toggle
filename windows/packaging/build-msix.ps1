@@ -10,10 +10,10 @@
   next to it as DisplayToggle-test.cer) so it can be installed on a test PC.
 
 .EXAMPLE
-  ./packaging/build-msix.ps1 -Version 0.1.0 -TestCertificate
+  ./packaging/build-msix.ps1 -TestCertificate
 #>
 param(
-  [string]$Version = "0.1.0",
+  [string]$Version = "",   # default: <Version> in Directory.Build.props
   [string]$IdentityName = "DisplayToggle.Preview",
   [string]$Publisher = "CN=DisplayToggle Test",
   [string]$PublisherDisplayName = "Junsung Lim",
@@ -23,6 +23,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path $PSScriptRoot -Parent)   # windows/
+
+if (-not $Version) { $Version = ([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode("//Version").InnerText.Trim() }
 
 # Store versions are a.b.c.0: the last part is reserved for the Store.
 $v = [Version]$Version

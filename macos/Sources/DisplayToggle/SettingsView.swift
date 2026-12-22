@@ -312,7 +312,8 @@ struct DisplaySettingsRow: View {
     /// "On · 2560×1440", after the model name when the title is a nickname.
     private var status: String {
         let state: String
-        if let display { state = display.isActive ? "On · \(display.resolution)" : "Off" } else { state = "Not connected" }
+        if let on = manager.switching[key] { state = on ? "Turning on…" : "Turning off…" }
+        else if let display { state = display.isActive ? "On · \(display.resolution)" : "Off" } else { state = "Not connected" }
         return nickname == nil ? state : "\(modelName) · \(state)"
     }
 
@@ -344,11 +345,11 @@ struct DisplaySettingsRow: View {
                 }
                 Spacer(minLength: 8)
                 ShortcutRecorder(action: action, session: session)
-                Toggle("", isOn: Binding(get: { display?.isActive ?? false },
-                                         set: { on in if let display { manager.setEnabled(display.id, on) } }))
+                Toggle("", isOn: Binding(get: { display.map(manager.shownOn) ?? false },
+                                         set: { on in if let display { manager.switchByHand(display, on) } }))
                     .labelsHidden()
                     .toggleStyle(.switch)
-                    .disabled(display == nil || !manager.isSupported || locked)
+                    .disabled(display == nil || !manager.isSupported || locked || manager.switching[key] != nil)
                     .help(display == nil ? "\(title) is not connected"
                           : locked ? "Can't turn off your only display"
                           : "\(display!.isActive ? "Turn off" : "Turn on") \(title)")
@@ -380,7 +381,8 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Displays") {
-                ForEach(manager.displays) { d in
+                // By key, not display id: a row's shortcut field belongs to one key for good.
+                ForEach(manager.displays, id: \.key) { d in
                     DisplaySettingsRow(key: d.key, modelName: d.modelName, display: d)
                 }
                 ForEach(unpluggedKeys, id: \.self) { key in
@@ -391,9 +393,8 @@ struct SettingsView: View {
                 }
             }
             Section {
-                Toggle("Launch at login", isOn: $launchAtLogin)
+                Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
                     .toggleStyle(.switch)
-                    .onChange(of: launchAtLogin) { setLaunchAtLogin($0) }
                 if let loginError {
                     Text(loginError).font(.caption).foregroundStyle(.red)
                 }
@@ -414,9 +415,17 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .tint(Color(red: 0x2F / 255, green: 0x6F / 255, blue: 0xEB / 255))
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+        // As tall as its content, until many remembered displays would push it off a small screen; then it scrolls.
+        .frame(width: 460, height: rowCount > 7 ? 640 : nil)
+        .fixedSize(horizontal: false, vertical: rowCount <= 7)
+        // The window is kept between openings, and the setting can change in System Settings meanwhile.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            let on = SMAppService.mainApp.status == .enabled
+            if on != launchAtLogin { launchAtLogin = on; loginError = nil }
+        }
     }
+
+    private var rowCount: Int { manager.displays.count + unpluggedKeys.count }
 
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -425,11 +434,12 @@ struct SettingsView: View {
     private func setLaunchAtLogin(_ on: Bool) {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            loginError = nil
+            loginError = on && SMAppService.mainApp.status == .requiresApproval
+                ? "Allow Display Toggle in System Settings › General › Login Items." : nil
         } catch {
             loginError = "Could not change: \(error.localizedDescription). Move the app to /Applications and try again."
-            launchAtLogin = SMAppService.mainApp.status == .enabled
         }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 }
 

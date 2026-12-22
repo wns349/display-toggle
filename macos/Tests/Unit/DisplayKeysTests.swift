@@ -34,6 +34,13 @@ func displayKeysTests() {
         keys = DisplayKeys.assign([E(base: "7-7-0", uuid: "S", unit: 1), E(base: "7-7-0", uuid: "S", unit: 4)], owners: &o3)
         checkEqual(Set(keys).count, 2, "identical UUIDs still give distinct keys")
 
+        var o5: [String: String] = [:]
+        let old = DisplayKeys.alone([E(base: "5-5-0", uuid: "M", unit: 1), E(base: "6-6-0", uuid: nil, unit: 2)])
+        checkEqual(old, ["5-5-0": "M"], "a monitor connected without a twin is remembered by its UUID")
+        keys = DisplayKeys.assign([E(base: "5-5-0", uuid: "A", unit: 2), E(base: "5-5-0", uuid: "M", unit: 1)], owners: &o5, seenAlone: old)
+        checkEqual(keys, ["5-5-0#A", "5-5-0"], "a new twin with a lower UUID doesn't take over its nickname and shortcut")
+        checkEqual(DisplayKeys.alone([E(base: "5-5-0", uuid: "A", unit: 2), E(base: "5-5-0", uuid: "M", unit: 1)]), [:], "twins together aren't alone")
+
         var o4: [String: String] = [:]
         checkEqual(DisplayKeys.assign([], owners: &o4), [], "no displays, no keys")
     }

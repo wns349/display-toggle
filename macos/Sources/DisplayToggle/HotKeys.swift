@@ -117,11 +117,25 @@ final class HotKeyCenter: ObservableObject {
                 registered[nextID] = (ref, actionID)
             } else {
                 failed.insert(actionID)
-                NSLog("DisplayToggle: could not register \(sc.displayString) (status \(status)); it may be taken by another app")
+                if !failedActions.contains(actionID) { NSLog("DisplayToggle: could not register \(sc.displayString) (status \(status)); it may be taken by another app") }
             }
             nextID &+= 1
         }
         if failed != failedActions { failedActions = failed }
+        if !failed.isEmpty { scheduleRetry() }
+    }
+
+    private var retryPending = false
+
+    /// Another app holds one of our combos: try again now and then, in case it lets go.
+    private func scheduleRetry() {
+        guard !retryPending else { return }
+        retryPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self else { return }
+            self.retryPending = false
+            if !self.suspended && !self.failedActions.isEmpty { self.registerAll() }
+        }
     }
 
     /// Registers one shortcut exclusively, so another app can't take the same combo while we hold it.

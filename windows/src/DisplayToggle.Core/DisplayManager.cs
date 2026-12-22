@@ -26,7 +26,10 @@ public sealed class DisplayManager
     private readonly IDisplayBackend _backend;
 
     public IReadOnlyList<DisplayInfo> Displays { get; private set; } = Array.Empty<DisplayInfo>();
-    public string? LastError { get; private set; }
+    /// <summary>What went wrong with the last on/off, else with reading the displays; null when all is well.</summary>
+    public string? LastError { get => _actionError ?? _readError; private set => _actionError = value; }
+    private string? _actionError;
+    private string? _readError;
     public event Action? Changed;
 
     public DisplayManager(SettingsStore store, IDisplayBackend backend)
@@ -39,11 +42,16 @@ public sealed class DisplayManager
 
     public bool HasDisabled => Displays.Any(d => !d.IsActive);
 
-    public void Refresh()
+    /// <summary>Forgets the last on/off error, so an old one isn't shown when a window opens.</summary>
+    public void ClearError() => _actionError = null;
+
+    /// <summary>Reads the displays again. Returns false when Windows didn't answer; the last list is kept.</summary>
+    public bool Refresh()
     {
         List<DisplayTarget> targets;
         try { targets = _backend.List(); }
-        catch (Exception e) { LastError = e.Message; Changed?.Invoke(); return; }
+        catch (Exception e) { _readError = e.Message; Changed?.Invoke(); return false; }
+        _readError = null;
 
         var result = targets
             .Select(t => new DisplayInfo
@@ -60,13 +68,15 @@ public sealed class DisplayManager
         {
             if (S.KnownDisplays.GetValueOrDefault(d.Key) != d.Name) { S.KnownDisplays[d.Key] = d.Name; dirty = true; }
         }
-        // A display Windows brought back by itself (replug, sign-in) no longer needs restoring.
-        dirty |= S.TurnedOff.RemoveAll(k => result.Any(d => d.Key == k && d.IsActive)) > 0;
+        // A display Windows brought back by itself (replug, sign-in) no longer needs restoring. One just
+        // turned off can still be listed as active for a moment; that one does.
+        dirty |= S.TurnedOff.RemoveAll(k => !_guard.IsTurningOff(k) && result.Any(d => d.Key == k && d.IsActive)) > 0;
         if (dirty) _store.Save();
 
         _guard.Prune(result);
         Displays = result;
         Changed?.Invoke();
+        return true;
     }
 
     public bool CanDisable(DisplayInfo d) => _guard.CanDisable(d.Key, Displays);
@@ -130,17 +140,29 @@ public sealed class DisplayManager
     /// <summary>
     /// Turns back on the displays this app turned off: at quit, and at launch after a crash or force-quit.
     /// Displays the user turned off in Windows Settings are left alone.
+    /// Returns false, and still remembers them, when Windows didn't answer or one is still off: try again later.
     /// </summary>
-    public void RestoreTurnedOff()
+    /// <param name="only">Just these displays; null for all.</param>
+    public bool RestoreTurnedOff(IReadOnlyCollection<string>? only = null)
     {
-        Refresh();
-        foreach (var key in S.TurnedOff.ToList())
+        bool Mine(string k) => only is null || only.Contains(k);
+        if (!Refresh()) return false;
+        if (!S.TurnedOff.Any(Mine)) return true;
+        // One just turned off can still be listed as on, and turning it on would do nothing: let Windows catch up.
+        for (var i = 0; i < 10 && Displays.Any(d => d.IsActive && Mine(d.Key) && _guard.IsTurningOff(d.Key)); i++)
         {
-            if (Displays.Any(d => d.Key == key && !d.IsActive)) SetEnabled(key, true);
+            Thread.Sleep(100);
+            Refresh();
         }
-        if (S.TurnedOff.Count > 0 && Displays.Any(d => S.TurnedOff.Contains(d.Key) && !d.IsActive)) TryRestoreSavedLayout();
-        S.TurnedOff.RemoveAll(k => Displays.All(d => d.Key != k || d.IsActive)); // unplugged ones: Windows restores them on replug
+        foreach (var key in S.TurnedOff.Where(Mine).ToList())
+        {
+            if (Displays.Any(d => d.Key == key && (!d.IsActive || _guard.IsTurningOff(key)))) SetEnabled(key, true);
+        }
+        if (Displays.Any(d => S.TurnedOff.Contains(d.Key) && Mine(d.Key) && !d.IsActive)) TryRestoreSavedLayout();
+        if (_readError is not null) return false;
+        S.TurnedOff.RemoveAll(k => Mine(k) && Displays.All(d => d.Key != k || d.IsActive)); // unplugged ones: Windows restores them on replug
         _store.Save();
+        return !S.TurnedOff.Any(Mine);
     }
 
     private void TryRestoreSavedLayout()

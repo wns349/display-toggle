@@ -18,6 +18,39 @@ public static class DisplayConfig
     /// <summary>The path and modes of displays this process turned off, to bring them back in the same spot.</summary>
     private static readonly Dictionary<string, (DISPLAYCONFIG_PATH_INFO Path, DISPLAYCONFIG_MODE_INFO? Source, DISPLAYCONFIG_MODE_INFO? Target)> Stash = new();
 
+    private sealed record Layout(DISPLAYCONFIG_PATH_INFO[] Paths, DISPLAYCONFIG_MODE_INFO[] Modes);
+
+    /// <summary>The whole layout from before displays were turned off.</summary>
+    private static readonly LayoutMemory<Layout> Memory = new();
+
+    /// <summary>Which displays are on, and everything about each that the user can change in Windows Settings.</summary>
+    private static (List<string> On, string Signature) Describe(DISPLAYCONFIG_PATH_INFO[] active, DISPLAYCONFIG_MODE_INFO[] modes)
+    {
+        var parts = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var p in active)
+        {
+            var m = ModeAt(modes, p.sourceInfo.modeInfoIdx);
+            parts[KeyOf(p)] = m is { infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE } s
+                ? $"{s.sourceWidth}x{s.sourceHeight}@{s.sourcePositionX},{s.sourcePositionY}" : "?";
+            // Reported refresh rates can differ in the last digits: whole Hz are enough.
+            var t = p.targetInfo;
+            var hz = t.refreshRate.Denominator == 0 ? 0 : Math.Round((double)t.refreshRate.Numerator / t.refreshRate.Denominator);
+            parts[KeyOf(p)] += $",{hz}Hz,r{t.rotation},s{t.scaling}";
+        }
+        return (parts.Keys.ToList(), string.Join("|", parts.Select(kv => kv.Key + "=" + kv.Value)));
+    }
+
+    /// <param name="on">The displays that are on now. Given, because Windows can lag behind.</param>
+    private static void RememberChange(IReadOnlyCollection<string> on)
+    {
+        try
+        {
+            var (paths, modes) = Query(QDC_ONLY_ACTIVE_PATHS);
+            Memory.Changed(on, Describe(paths, modes).Signature);
+        }
+        catch (DisplayConfigException) { /* the change itself worked; the old layout just won't be reused */ }
+    }
+
     private static (DISPLAYCONFIG_PATH_INFO[] Paths, DISPLAYCONFIG_MODE_INFO[] Modes) Query(uint flags)
     {
         // The layout can change between the two calls; retry a few times when the buffer turns out too small.
@@ -26,7 +59,11 @@ public static class DisplayConfig
             Check(GetDisplayConfigBufferSizes(flags, out var numPaths, out var numModes), "GetDisplayConfigBufferSizes");
             var paths = new DISPLAYCONFIG_PATH_INFO[numPaths];
             var modes = new DISPLAYCONFIG_MODE_INFO[numModes];
-            var err = QueryDisplayConfig(flags, ref numPaths, paths, ref numModes, modes, IntPtr.Zero);
+            // The topology id must be asked for with QDC_DATABASE_CURRENT, and only then.
+            var topology = flags == QDC_DATABASE_CURRENT ? Marshal.AllocHGlobal(sizeof(int)) : IntPtr.Zero;
+            int err;
+            try { err = QueryDisplayConfig(flags, ref numPaths, paths, ref numModes, modes, topology); }
+            finally { if (topology != IntPtr.Zero) Marshal.FreeHGlobal(topology); }
             if (err == 122 /* ERROR_INSUFFICIENT_BUFFER */ && attempt < 5) continue;
             Check(err, "QueryDisplayConfig");
             return (paths[..(int)numPaths], modes[..(int)numModes]);
@@ -114,11 +151,20 @@ public static class DisplayConfig
         var first = mine[0];
         Stash[key] = (first, ModeAt(modes, first.sourceInfo.modeInfoIdx), ModeAt(modes, first.targetInfo.modeInfoIdx));
 
+        var (on, signature) = Describe(paths, modes);
+        Memory.BeforeOff(on, signature, new Layout(paths, modes));
+
         var (newPaths, newModes) = Compact(keep, modes);
+        MoveToOrigin(newModes); // when the main display is the one going off, another becomes main
         Check(SetDisplayConfig((uint)newPaths.Length, newPaths, (uint)newModes.Length, newModes, ApplyFlags), "SetDisplayConfig");
+        RememberChange(on.Where(k => k != key).ToList());
     }
 
-    /// <summary>Turns a monitor back on, in the same spot when this process turned it off.</summary>
+    /// <summary>
+    /// Turns a monitor back on. In order of preference: the whole layout from before this process turned
+    /// it off; the layout saved in Windows, when nothing else is off (after a crash, say); the monitor's
+    /// own old spot; wherever Windows puts it.
+    /// </summary>
     public static void Enable(string key)
     {
         var (paths, modes) = Query(QDC_ALL_PATHS);
@@ -127,6 +173,29 @@ public static class DisplayConfig
 
         var candidates = paths.Where(p => p.targetInfo.targetAvailable != 0 && KeyOf(p) == key).ToList();
         if (candidates.Count == 0) throw new InvalidOperationException("That display is not connected.");
+
+        var (on, signature) = Describe(active, modes);
+        var wanted = on.Append(key).ToHashSet();
+        if (Memory.For(wanted, signature) is { } before)
+        {
+            var (p, m) = Compact(before.Paths.Where(x => wanted.Contains(KeyOf(x))).ToArray(), before.Modes);
+            MoveToOrigin(m);
+            // Fewer paths than wanted: a driver restart renumbered the displays, so the old layout is no use.
+            if (wanted.IsSubsetOf(p.Select(x => KeyOf(x)))
+                && SetDisplayConfig((uint)p.Length, p, (uint)m.Length, m, ApplyFlags) == ERROR_SUCCESS && AreOn(wanted))
+            {
+                Stash.Remove(key);
+                RememberChange(wanted);
+                return;
+            }
+        }
+        else if (!Stash.ContainsKey(key) && paths.Where(p => p.targetInfo.targetAvailable != 0).All(p => wanted.Contains(KeyOf(p)))
+                 && SavedLayoutIs(wanted)
+                 && SetDisplayConfig(0, null, 0, null, SDC_APPLY | SDC_USE_DATABASE_CURRENT) == ERROR_SUCCESS && AreOn(wanted))
+        {
+            RememberChange(wanted);
+            return;
+        }
 
         // A source (a "screen" of the graphics card) drives one monitor unless mirrored: pick a free one.
         var free = candidates.Where(c => !active.Any(a => SameSource(a, c))).ToList();
@@ -165,9 +234,35 @@ public static class DisplayConfig
             var (path, newModes) = attempt();
             var all = active.Append(path).ToArray();
             last = SetDisplayConfig((uint)all.Length, all, (uint)newModes.Length, newModes, ApplyFlags);
-            if (last == ERROR_SUCCESS) { Stash.Remove(key); return; }
+            if (last == ERROR_SUCCESS) { Stash.Remove(key); RememberChange(wanted); return; }
         }
         throw new DisplayConfigException("SetDisplayConfig", last);
+    }
+
+    private static bool AreOn(IReadOnlySet<string> keys) =>
+        keys.IsSubsetOf(Query(QDC_ONLY_ACTIVE_PATHS).Paths.Select(p => KeyOf(p)));
+
+    /// <summary>
+    /// Whether the layout saved in Windows has exactly these displays on. This app's changes are never
+    /// saved there, so it can differ from what is on now.
+    /// </summary>
+    private static bool SavedLayoutIs(IReadOnlySet<string> keys)
+    {
+        try
+        {
+            return keys.SetEquals(Query(QDC_DATABASE_CURRENT).Paths
+                .Where(p => (p.flags & DISPLAYCONFIG_PATH_ACTIVE) != 0).Select(p => KeyOf(p)));
+        }
+        catch (DisplayConfigException) { return false; }
+    }
+
+    /// <summary>Windows needs a display at 0,0 (the main one). Without the old main display, the first one takes its place.</summary>
+    private static void MoveToOrigin(DISPLAYCONFIG_MODE_INFO[] modes)
+    {
+        var sources = Enumerable.Range(0, modes.Length).Where(i => modes[i].infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE).ToList();
+        if (sources.Count == 0 || sources.Any(i => modes[i].sourcePositionX == 0 && modes[i].sourcePositionY == 0)) return;
+        var (x, y) = (modes[sources[0]].sourcePositionX, modes[sources[0]].sourcePositionY);
+        foreach (var i in sources) { modes[i].sourcePositionX -= x; modes[i].sourcePositionY -= y; }
     }
 
     /// <summary>
@@ -182,8 +277,11 @@ public static class DisplayConfig
     };
 
     /// <summary>Puts back the layout saved in Windows Settings for the monitors connected now.</summary>
-    public static void RestoreSavedLayout() =>
+    public static void RestoreSavedLayout()
+    {
+        Memory.Clear();
         Check(SetDisplayConfig(0, null, 0, null, SDC_APPLY | SDC_USE_DATABASE_CURRENT), "SetDisplayConfig");
+    }
 
     private static DISPLAYCONFIG_MODE_INFO? ModeAt(DISPLAYCONFIG_MODE_INFO[] modes, uint idx) =>
         idx < modes.Length ? modes[idx] : null;

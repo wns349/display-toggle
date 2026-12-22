@@ -15,6 +15,8 @@ struct Display: Identifiable, Equatable {
     let isActive: Bool
     let width: Int
     let height: Int
+    /// On, but dark: asleep, or not awake yet after the Mac woke.
+    var isAsleep = false
 
     /// Model name, marked "(built-in)" unless macOS already says so.
     var modelName: String {

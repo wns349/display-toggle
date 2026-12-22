@@ -57,6 +57,51 @@ public class NicknameAndSettingsTests
         Assert.Empty(s.Shortcuts);
         File.Delete(path);
     }
+
+    [Fact]
+    public void LockedFileIsReadLaterAndNotReplaced()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "dt-lock-" + Guid.NewGuid());
+        var path = Path.Combine(dir, "settings.json");
+        var good = new SettingsStore(path);
+        good.Settings.Nicknames["dell"] = "Left";
+        good.Settings.Nicknames["tv"] = "Old";
+        good.Save();
+
+        using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var store = new SettingsStore(path);
+            store.Load();
+            Assert.Empty(store.Settings.Nicknames);
+            store.Settings.Nicknames["tv"] = "New";
+            store.Save();
+            Assert.False(store.RetryLoad());
+            _late = store;
+        }
+        Assert.True(_late!.RetryLoad());
+        Assert.Equal("Left", _late.Settings.Nicknames["dell"]);
+        Assert.Equal("New", _late.Settings.Nicknames["tv"]);
+        _late.Save();
+        Assert.Equal("New", new SettingsStore(path).Load().Nicknames["tv"]);
+        Directory.Delete(dir, true);
+    }
+
+    private SettingsStore? _late;
+
+    [Fact]
+    public void BrokenFileIsKeptWhenSaving()
+    {
+        var path = Path.GetTempFileName();
+        File.WriteAllText(path, "{ not json");
+        var store = new SettingsStore(path);
+        store.Load();
+        store.Save();
+        store.Save(); // only the first save moves it
+        Assert.Equal("{ not json", File.ReadAllText(store.UnreadablePath));
+        Assert.Empty(new SettingsStore(path).Load().Shortcuts);
+        File.Delete(path);
+        File.Delete(store.UnreadablePath);
+    }
 }
 
 public class DisplayNamesTests

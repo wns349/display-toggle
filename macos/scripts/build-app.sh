@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 
 APP=build/DisplayToggle.app
-VERSION=${VERSION:-0.1.0}
+VERSION=${VERSION:-0.1.2}
 BUNDLE_ID=io.github.displaytoggle
 
 # Universal binary when both architectures build; otherwise the host architecture.
@@ -18,6 +18,8 @@ for ARCH in x86_64 arm64; do
     echo "built $ARCH"
   else
     echo "warning: $ARCH build failed (see build/build-$ARCH.log)"
+    # Releases and CI must have both; a build for your own Mac can do with one.
+    if [ -n "${REQUIRE_UNIVERSAL:-}" ]; then cat "build/build-$ARCH.log"; exit 1; fi
   fi
 done
 [ ${#BINS[@]} -gt 0 ] || { echo "build failed"; exit 1; }

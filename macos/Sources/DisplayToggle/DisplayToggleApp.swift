@@ -10,7 +10,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // asks the running copy to show Settings and leaves without touching any display.
         if SingleInstance.anotherIsRunning() {
             SingleInstance.askRunningCopyToShowSettings()
-            exit(0)
+            // Unless that copy was just quitting (say, during an update): then take over.
+            let deadline = Date().addingTimeInterval(3)
+            while SingleInstance.anotherIsRunning() {
+                if Date() > deadline { exit(0) }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.1)) // lets the list of running apps update
+            }
         }
         SingleInstance.listen { SettingsWindowController.shared.show() }
     }
@@ -53,11 +58,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum SingleInstance {
     private static let showSettings = Notification.Name("io.github.displaytoggle.showSettings")
 
+    /// Whether an earlier copy is running. Only earlier ones count, so of two copies opened at the
+    /// same moment one stays.
     static func anotherIsRunning() -> Bool {
-        let me = ProcessInfo.processInfo.processIdentifier
+        let me = NSRunningApplication.current
         guard let id = Bundle.main.bundleIdentifier else { return false } // a bare `swift run` binary
         return NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            .contains { $0.processIdentifier != me && !$0.isTerminated }
+            .contains { $0.processIdentifier != me.processIdentifier && !$0.isTerminated && isEarlier($0, than: me) }
+    }
+
+    private static func isEarlier(_ a: NSRunningApplication, than b: NSRunningApplication) -> Bool {
+        if let x = a.launchDate, let y = b.launchDate, x != y { return x < y }
+        return a.processIdentifier < b.processIdentifier
     }
 
     static func askRunningCopyToShowSettings() {
@@ -117,7 +129,7 @@ struct DisplayPanel: View {
 
             Divider().padding(.vertical, 6).padding(.horizontal, 14)
 
-            PanelButton("Turn All On") { manager.enableAll() }
+            PanelButton("Turn All On") { manager.enableAll(wait: false) }
                 .disabled(!manager.hasDisabled)
             PanelButton("Settings…") {
                 NSApp.keyWindow?.close() // dismiss this panel
@@ -128,6 +140,7 @@ struct DisplayPanel: View {
                 .padding(.bottom, 6)
         }
         .frame(width: 280)
+        .onAppear { manager.refresh() }
     }
 }
 
@@ -139,7 +152,8 @@ struct DisplayRow: View {
 
     /// "2560×1440" or "Off", after the model name when the title is a nickname.
     private var subtitle: String {
-        let state = display.isActive ? display.resolution : "Off"
+        let state = manager.switching[display.key].map { $0 ? "Turning on…" : "Turning off…" }
+            ?? (display.isActive ? display.resolution : "Off")
         return display.nickname == nil ? state : "\(display.modelName) · \(state)"
     }
 
@@ -155,11 +169,11 @@ struct DisplayRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Toggle("", isOn: Binding(get: { display.isActive }, set: { manager.setEnabled(display.id, $0) }))
+            Toggle("", isOn: Binding(get: { manager.shownOn(display) }, set: { manager.switchByHand(display, $0) }))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .disabled(!manager.isSupported || locked)
+                .disabled(!manager.isSupported || locked || manager.switching[display.key] != nil)
                 .help(locked ? "Can't turn off your only display"
                       : "\(display.isActive ? "Turn off" : "Turn on") \(display.displayName)")
         }
